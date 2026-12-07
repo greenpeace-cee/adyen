@@ -1,28 +1,21 @@
 <?php
 
+namespace Civi\Adyen\Report\Parser;
+
+use Civi\Adyen\Test\AdyenTestCase;
 use Civi\Api4\AdyenNotification;
-use Civi\Adyen\Report\Parser\SettlementDetail;
 use Civi\Api4\AdyenReportLine;
-use Civi\Test\HeadlessInterface;
-use Civi\Core\HookInterface;
-use Civi\Test\TransactionalInterface;
 
 /**
  * Test parsing of SettlementDetail reports
  *
  * @group headless
  */
-class Civi_Adyen_Report_Parser_SettlementDetailTest extends \PHPUnit\Framework\TestCase implements HeadlessInterface, HookInterface, TransactionalInterface {
-  const FIXTURE_PATH = __DIR__ . '/../../../../../fixtures';
+class SettlementDetailTest extends AdyenTestCase {
+
+  const FIXTURE_PATH = __DIR__ . '/../../../../fixtures';
 
   private $report;
-
-  public function setUpHeadless() {
-    return \Civi\Test::headless()
-      ->install('mjwshared')
-      ->installMe(__DIR__)
-      ->apply();
-  }
 
   public function setUp(): void {
     parent::setUp();
@@ -36,11 +29,7 @@ class Civi_Adyen_Report_Parser_SettlementDetailTest extends \PHPUnit\Framework\T
       ->first();
   }
 
-  public function tearDown(): void {
-    parent::tearDown();
-  }
-
-  public function testParser() {
+  public function testParser(): void {
     $csv = file_get_contents(self::FIXTURE_PATH . '/settlement_detail_report_batch_89.csv');
     $settlementDetailParser = new SettlementDetail($csv);
     $settlementDetailParser->setNotificationId($this->report['id']);

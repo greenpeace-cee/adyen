@@ -1,47 +1,20 @@
 <?php
 namespace Civi\Api4\Action\ContributionRecur;
 
-// use CRM_Adyen_ExtensionUtil as E;
-use Civi\Test\HeadlessInterface;
-use Civi\Core\HookInterface;
-use Civi\Test\TransactionalInterface;
-use Civi\Test\CiviEnvBuilder;
+use Civi\Adyen\Test\AdyenTestCase;
+use Civi\Adyen\Test\FakeAdyenHttpClient;
 use Civi\Api4\Contact;
 use Civi\Api4\ContributionRecur;
 use Civi\Api4\Contribution;
-use Civi\Api4\Action\ContributionRecur\ProcessAdyen;
-
-if (!defined('ADYEN_PHPUNIT_TEST')) {
-  define('ADYEN_PHPUNIT_TEST', TRUE);
-}
+use Civi\Core\HookInterface;
 
 /**
  * Tests the ContributionRecur.processAdyen API4 action.
  *
- * Tips:
- *  - With HookInterface, you may implement CiviCRM hooks directly in the test class.
- *    Simply create corresponding functions (e.g. "hook_civicrm_post(...)" or similar).
- *  - With TransactionalInterface, any data changes made by setUp() or test****() functions will
- *    rollback automatically -- as long as you don't manipulate schema or truncate tables.
- *    If this test needs to manipulate schema or truncate tables, then either:
- *       a. Do all that using setupHeadless() and Civi\Test.
- *       b. Disable TransactionalInterface, and handle all setup/teardown yourself.
- *
  * @group headless
  */
-class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessInterface, HookInterface, TransactionalInterface {
+class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
 
-
-  /** @var array holds the data for the test mode processor */
-  public array $testModePaymentProcessorConfig;
-
-  /** @var \CRM_Core_Payment_Adyen */
-  public \CRM_Core_Payment_Adyen $testModePaymentProcessorObject;
-
-
-  /**
-   * Holds the primary test ContributionRecur ID
-   */
   protected int $contactID;
 
   /**
@@ -68,24 +41,6 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
 
   protected bool $hookWasCalled = FALSE;
   /**
-   * Setup used when HeadlessInterface is implemented.
-   *
-   * Civi\Test has many helpers, like install(), uninstall(), sql(), and sqlFile().
-   *
-   * @link https://github.com/civicrm/org.civicrm.testapalooza/blob/master/civi-test.md
-   *
-   * @return \Civi\Test\CiviEnvBuilder
-   *
-   * @throws \CRM_Extension_Exception_ParseException
-   */
-  public function setUpHeadless(): CiviEnvBuilder {
-    return \Civi\Test::headless()
-      ->install('mjwshared')
-      ->installMe(__DIR__)
-      ->apply();
-  }
-
-  /**
    * Creates an Adyen payment processor,
    * a contact, a ContributionRecur with a completed Contribution, simulating entities
    * created by existing outside processes.
@@ -95,56 +50,7 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
   public function setUp():void {
     parent::setUp();
 
-    $this->testModePaymentProcessorConfig = \Civi\Api4\PaymentProcessor::save(FALSE)
-    ->setReload(TRUE)
-    ->setDefaults([
-      'payment_processor_type_id:name' => "Adyen",
-      'name'                           => "Adyen",
-      'class_name'                     => 'Payment_Adyen',
-      'billing_mode'                   => 1, // ?
-      'description'                    => "Set up by test script",
-      'is_active'                      => 1,
-      'is_recur'                       => 1,
-      'payment_type'                   => 1,
-      'url_api'                        => 'http://notused.example.org',
-      'payment_instrument_id:name'     => "Credit Card",
-      'domain_id'                      => 1,
-    ])
-    ->setRecords([
-      [
-        'is_test'   => 1,
-        'user_name' => "fake_test_api_user",
-        'password'  => 'fake_password',
-        'signature' => json_encode([
-          'clientKey' => 'test_DUMMYCLIENTKEY',
-          'urlPrefix' => '', // only used for live mode.
-          'hmacKeys'  => [
-            'SECRET_HMAC_KEY_1',
-            'SECRET_HMAC_KEY_2',
-          ],
-          'retryPolicy' => [
-            '+1 day', '+1 week', 'skip'
-          ]
-        ], JSON_PRETTY_PRINT),
-      ],
-      [
-        'is_test'   => 0,
-        'user_name' => "fake_live_api_user",
-        'password'  => 'fake_live_password',
-        'signature' => json_encode([
-          'clientKey' => 'live_DUMMYCLIENTKEY',
-          'urlPrefix' => '', // only used for live mode.
-          'hmacKeys'  => [
-            'SECRET_HMAC_KEY_3',
-            'SECRET_HMAC_KEY_4',
-          ]
-        ], JSON_PRETTY_PRINT),
-      ],
-    ])
-    ->execute()->first();
-
-    /** @var \CRM_Core_Payment_Adyen */
-    $this->testModePaymentProcessorObject = \Civi\Payment\System::singleton()->getByProcessor($this->testModePaymentProcessorConfig);
+    $this->setProcessorConfig($this->testProcessor['id'], ['retryPolicy' => ['+1 day', '+1 week', 'skip']]);
 
     // Create a contact, PaymentToken, a ContributionRecur and a completed Contribution, simulating entities created by existing outside processes.
     $this->contactID = Contact::create(FALSE)
@@ -154,7 +60,7 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
     $this->paymentTokenID = \Civi\Api4\PaymentToken::create(FALSE)
     ->setValues([
       'contact_id' => $this->contactID,
-      'payment_processor_id' => $this->testModePaymentProcessorConfig['id'],
+      'payment_processor_id' => $this->testProcessor['id'],
       'expiry_date' => date('Ymd', strtotime('now + 1 year')),
       'masked_account_number' => 'visa ... 4242',
       'token' => '1234567890',
@@ -179,7 +85,7 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
         'processor_id'                 => 'TEST_SHOPPER_REF',
         'contribution_status_id:name'  => 'In Progress',
         // You cannot set payment_processor_id:name - it picks the live one even though this is_test. So specificy it by ID:
-        'payment_processor_id'         => $this->testModePaymentProcessorConfig['id'],
+        'payment_processor_id'         => $this->testProcessor['id'],
         'is_test'                      => TRUE,
         'payment_instrument_id:name'   => 'Credit Card',
         'payment_token_id'             => $this->paymentTokenID,
@@ -200,10 +106,6 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
       'contact_id'             => $this->contactID,
     ])['id'] ?? NULL;
 
-  }
-
-  public function tearDown():void {
-    parent::tearDown();
   }
 
   /**
@@ -541,17 +443,8 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
   public function testPaymentDueButFailsFailed():void {
 
     // Adjust the config to not allow retries, and immediately fail the CR.
-    $jsonConfig = json_decode($this->testModePaymentProcessorConfig['signature'], TRUE);
-    $jsonConfig['retryPolicy'] = ['fail'];
-    $this->testModePaymentProcessorConfig = \Civi\Api4\PaymentProcessor::update(FALSE)
-    ->setReload(TRUE)
-    ->addWhere('id', '=',$this->testModePaymentProcessorObject->getID())
-    ->addValue('signature', json_encode($jsonConfig, JSON_PRETTY_PRINT))
-    ->execute()->single();
-    \Civi\Payment\System::singleton()->flushProcessors();
-    $this->testModePaymentProcessorObject = \Civi\Payment\System::singleton()->getByProcessor($this->testModePaymentProcessorConfig);
+    $this->setProcessorConfig($this->testProcessor['id'], ['retryPolicy' => ['fail']]);
 
-    // Mock the checkouts API
     $this->mockAdyenCheckoutPayments(['resultCode' => 'Refused', 'pspReference' => NULL]);
 
     // Call SUT
@@ -624,23 +517,15 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
    * 19.99 * 100 is 1998.9999999999998 in floating point.
    */
   public function testAttemptPaymentRoundsAmount(): void {
-    $this->testModePaymentProcessorObject->mocks = [
-      \Adyen\Service\Checkout::class => function() {
-        $m = $this->createMock(\Adyen\Service\Checkout::class);
-        $m->expects($this->once())
-          ->method('payments')
-          ->with($this->callback(fn($params) => $params['amount']['value'] === 1999))
-          ->willReturn(['resultCode' => 'Authorised']);
-        return $m;
-      },
-    ];
-    $this->testModePaymentProcessorObject->attemptPayment([
+    $adyen = $this->fakeAdyenApi()->addResponse(['resultCode' => 'Authorised']);
+    $this->getAdyenProcessor()->attemptPayment([
       'id' => $this->cn1ID,
       'contribution_recur_id' => $this->crID,
       'total_amount' => 19.99,
       'currency' => 'EUR',
       'invoice_id' => 'test',
     ]);
+    $this->assertSame(1999, $adyen->requests[0]['body']['amount']['value']);
   }
 
   protected function assertFailedContribution(array $result, $cancelReason = NULL) {
@@ -667,34 +552,21 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
   }
 
   /**
-   * @param array|\Throwable $result payments() response overrides, or an exception to throw
+   * @param array|\Throwable $result
+   *   Overrides for the response to the payment request, or an exception to throw
    */
-  protected function mockAdyenCheckoutPayments($result) {
-    $mockConfig = $this->createMock(\Adyen\Config::class);
-    $map = [
-      ['environment', \Adyen\Environment::TEST],
-      ['endpointCheckout', 'https://mock-endpoint.localhost'],
-    ];
-    $mockConfig->method('get')->willReturnMap($map);
-    $mock = $this->createMock(\Adyen\Client::class);
-    $mock->method('getConfig')->willReturn($mockConfig);
-    $this->testModePaymentProcessorObject->setMockAdyenClient($mock);
+  protected function mockAdyenCheckoutPayments($result): FakeAdyenHttpClient {
+    if (!$result instanceof \Throwable) {
+      $result += [
+        'resultCode' => 'Authorised',
+        'pspReference' => 'DummyPspRef1',
+      ];
+    }
+    return $this->fakeAdyenApi()->addResponse($result);
+  }
 
-    $this->testModePaymentProcessorObject->mocks = [
-      \Adyen\Service\Checkout::class => function($constructorArgs) use ($result) {
-        $m = $this->createMock(\Adyen\Service\Checkout::class);
-        if ($result instanceof \Throwable) {
-          $m->method('payments')->willThrowException($result);
-          return $m;
-        }
-        $m->method('payments')
-          ->willReturn($result + [
-            'resultCode' => 'Authorised',
-            'pspReference' => 'DummyPspRef1',
-          ]);
-        return $m;
-      }
-    ];
+  private function getAdyenProcessor(): \CRM_Core_Payment_Adyen {
+    return \Civi\Payment\System::singleton()->getById($this->testProcessor['id']);
   }
 
 }

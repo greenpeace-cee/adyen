@@ -1,53 +1,25 @@
 <?php
 
+namespace Civi\Adyen\Report\Processor;
+
+use Civi\Adyen\Test\AdyenTestCase;
 use Civi\Api4\AdyenNotification;
 use Civi\Api4\AdyenReportLine;
 use Civi\Api4\Contact;
 use Civi\Api4\Contribution;
-use Civi\Test\HeadlessInterface;
-use Civi\Core\HookInterface;
-use Civi\Test\TransactionalInterface;
 
 /**
  * Test processing of SettlementDetail reports
  *
  * @group headless
  */
-class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framework\TestCase implements HeadlessInterface, HookInterface, TransactionalInterface {
-  use \Civi\Test\Api3TestTrait;
+class SettlementDetailTest extends AdyenTestCase {
 
   private $contact;
   private $report;
 
-  public function setUpHeadless() {
-    return \Civi\Test::headless()
-      ->install('mjwshared')
-      ->installMe(__DIR__)
-      ->apply(TRUE);
-  }
-
   public function setUp(): void {
     parent::setUp();
-    $this->callAPISuccess('CustomGroup', 'create', [
-      'title'                       => 'Contribution Information',
-      'name'                        => 'contribution_information',
-      'extends'                     => 'Contribution',
-    ]);
-
-    $this->callAPISuccess('CustomField', 'create', [
-      'custom_group_id' => 'contribution_information',
-      'label'           => 'Cancellation Costs',
-      'name'            => 'cancellation_costs',
-      'data_type'       => 'Money',
-      'html_type'       => 'Text',
-    ]);
-    $this->callAPISuccess('CustomField', 'create', [
-      'custom_group_id' => 'contribution_information',
-      'label'           => 'Refund Amount',
-      'name'            => 'refund_amount',
-      'data_type'       => 'Money',
-      'html_type'       => 'Text',
-    ]);
     $this->report = AdyenNotification::create()
       ->addValue('event_code_id', 1)
       ->addValue('event_date', '2020-02-24')
@@ -61,10 +33,6 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
       ->addValue('last_name', 'Doe')
       ->execute()
       ->first();
-  }
-
-  public function tearDown(): void {
-    parent::tearDown();
   }
 
   private function createReportLine(int $lineNumber, array $content) {
@@ -122,7 +90,7 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
    *
    * @throws \Civi\API\Exception\UnauthorizedException
    */
-  public function testSettlement() {
+  public function testSettlement(): void {
     // Test 1: Status=Settled
     $contribution = Contribution::create()
       ->addValue('contact_id', $this->contact['id'])
@@ -132,7 +100,7 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
       ->addValue('trxn_id', 'TEST-REF-123')
       ->execute()
       ->first();
-    $reportProcessor = new Civi\Adyen\Report\Processor\SettlementDetail(
+    $reportProcessor = new SettlementDetail(
       $this->createReportLine(1, []),
       $this->report
     );
@@ -145,7 +113,7 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
     ]);
 
     // Test 2: Chargeback - Status=Chargeback
-    $reportProcessor = new Civi\Adyen\Report\Processor\SettlementDetail(
+    $reportProcessor = new SettlementDetail(
       $this->createReportLine(2, [
         'Type' => 'Chargeback',
         'Gross Debit (GC)' => '50.00',
@@ -166,7 +134,7 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
       'contribution_information.refund_amount' => 50.00,
     ]);
     // Test 3: Status=ChargebackReversed
-    $reportProcessor = new Civi\Adyen\Report\Processor\SettlementDetail(
+    $reportProcessor = new SettlementDetail(
       $this->createReportLine(3, [
         'Type' => 'ChargebackReversed',
       ]),
