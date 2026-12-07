@@ -104,7 +104,6 @@ class CRM_Core_Payment_AdyenIPN {
       // iterate through all enabled HMAC keys and find one that verifies
       // we need to support multiple HMAC keys to support rotation
       foreach ($this->getPaymentProcessor()->getHMACKeys() as $hmacKey) {
-        \Civi::log()->debug("Trying key $hmacKey");
         $hmacValid = $sig->isValidNotificationHMAC($hmacKey, $item);
         if ($hmacValid) {
           // we found a valid signature, done
