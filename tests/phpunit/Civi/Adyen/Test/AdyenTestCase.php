@@ -63,7 +63,6 @@ abstract class AdyenTestCase extends \PHPUnit\Framework\TestCase implements Head
   public function setUp(): void {
     parent::setUp();
     \Civi\Payment\System::singleton()->flushProcessors();
-    \Civi\Adyen\Notification\Report::$userAgent = NULL;
 
     $processors = \Civi\Api4\PaymentProcessor::save(FALSE)
       ->setDefaults([

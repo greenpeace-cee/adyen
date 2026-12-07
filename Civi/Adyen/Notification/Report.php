@@ -19,8 +19,6 @@ use GuzzleHttp\Client;
  */
 class Report {
 
-  public static $userAgent = NULL;
-
   private $id;
   private $merchantAccount;
   private $reportName;
@@ -245,15 +243,15 @@ class Report {
    * @throws \CRM_Core_Exception
    */
   public static function getUserAgent() {
-    if (is_null(self::$userAgent)) {
+    if (!isset(\Civi::$statics[__CLASS__]['userAgent'])) {
       $version = \Civi\Api4\Extension::get(FALSE)
         ->addSelect('version')
         ->addWhere('key', '=', \CRM_Adyen_ExtensionUtil::LONG_NAME)
         ->execute()
         ->single()['version'];
-      self::$userAgent = 'CiviCRM/' . \CRM_Utils_System::version() . ' (' . \CRM_Adyen_ExtensionUtil::LONG_NAME . '/' . $version . ')';
+      \Civi::$statics[__CLASS__]['userAgent'] = 'CiviCRM/' . \CRM_Utils_System::version() . ' (' . \CRM_Adyen_ExtensionUtil::LONG_NAME . '/' . $version . ')';
     }
-    return self::$userAgent;
+    return \Civi::$statics[__CLASS__]['userAgent'];
   }
 
 }
