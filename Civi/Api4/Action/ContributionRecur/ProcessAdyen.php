@@ -209,9 +209,11 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
       $result = $paymentProcessor->attemptPayment($contribution);
     }
     catch (\Adyen\AdyenException $e) {
-      // PayPal tokens revoked by the donor fail with "PaymentDetail not found".
-      // Keep failing hard for other payment methods, where this indicates a bug.
-      if ((string) $e->getAdyenErrorCode() !== '803' || ($contribution['payment_instrument_id:name'] ?? NULL) !== 'PayPal') {
+      // PayPal tokens revoked by the donor fail with "PaymentDetail not found"
+      // (803) or "No active payment details found for shopper reference"
+      // (803_3). Keep failing hard for other payment methods, where this
+      // indicates a bug.
+      if (!in_array((string) $e->getAdyenErrorCode(), ['803', '803_3'], TRUE) || ($contribution['payment_instrument_id:name'] ?? NULL) !== 'PayPal') {
         throw $e;
       }
       $result = ['success' => FALSE, 'refusalReasonCode' => '50', 'refusalReason' => $e->getMessage()];

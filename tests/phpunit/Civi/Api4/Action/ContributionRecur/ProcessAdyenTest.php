@@ -473,13 +473,22 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
     $this->assertEquals(['newPending' => [], 'contributionsProcessed' => []], $result);
   }
 
+  public static function dataPaymentDetailNotFound(): array {
+    return [
+      'PaymentDetail not found' => ['803'],
+      'No active payment details found for shopper reference' => ['803_3'],
+    ];
+  }
+
   /**
-   * "PaymentDetail not found" (803) for PayPal means the donor revoked the
-   * token: the contribution fails like a refused payment.
+   * "PaymentDetail not found" for PayPal means the donor revoked the token:
+   * the contribution fails like a refused payment.
+   *
+   * @dataProvider dataPaymentDetailNotFound
    */
-  public function testPayPalPaymentDetailNotFound(): void {
+  public function testPayPalPaymentDetailNotFound(string $errorCode): void {
     $this->setPaymentInstrument('PayPal');
-    $this->mockAdyenCheckoutPayments($this->adyenException('803'));
+    $this->mockAdyenCheckoutPayments($this->adyenException($errorCode));
 
     $result = ContributionRecur::processAdyen(FALSE)->execute()->getArrayCopy();
 
