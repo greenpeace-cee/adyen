@@ -399,7 +399,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
    * Process incoming payment notification (IPN).
    *
    * @throws \CRM_Core_Exception
-   * @throws \CiviCRM_API3_Exception
+   * @throws \CRM_Core_Exception
    */
   public function handlePaymentNotification() {
     // Set default http response to 200

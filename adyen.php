@@ -40,7 +40,7 @@ function adyen_civicrm_enable() {
 /**
  * Implements hook_civicrm_check().
  *
- * @throws \CiviCRM_API3_Exception
+ * @throws \CRM_Core_Exception
  */
 function adyen_civicrm_check(&$messages) {
   $checks = new CRM_Adyen_Check($messages);

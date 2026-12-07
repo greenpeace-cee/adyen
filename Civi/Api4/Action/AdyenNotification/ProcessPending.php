@@ -14,7 +14,7 @@ class ProcessPending extends \Civi\Api4\Generic\AbstractAction {
   /**
    * @param \Civi\Api4\Generic\Result $result
    *
-   * @throws \API_Exception
+   * @throws \CRM_Core_Exception
    * @throws \CRM_Core_Exception
    * @throws \Civi\API\Exception\UnauthorizedException
    */
@@ -26,7 +26,7 @@ class ProcessPending extends \Civi\Api4\Generic\AbstractAction {
     );
     $lock = \Civi::lockManager()->acquire('worker.adyen.NotificationProcessor');
     if (!$lock->isAcquired()) {
-      throw new \API_Exception('Process is already running.');
+      throw new \CRM_Core_Exception('Process is already running.');
     }
     $adyenNotifications = AdyenNotification::get(FALSE)
       ->addWhere('status_id', '=', $pendingStatus)

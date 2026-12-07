@@ -39,7 +39,7 @@ class GetAdyenPaymentMethod extends \Civi\Api4\Generic\AbstractAction
   public function _run(Result $result) {
     $paymentProcessor = \Civi\Payment\System::singleton()->getById($this->paymentProcessorId);
     if (!$paymentProcessor instanceof CRM_Core_Payment_Adyen) {
-      throw new \API_Exception('Supplied Payment Processor must be of type CRM_Core_Payment_Adyen');
+      throw new \CRM_Core_Exception('Supplied Payment Processor must be of type CRM_Core_Payment_Adyen');
     }
     $paymentMethods = $paymentProcessor->getStoredPaymentMethod($this->shopperReference);
     foreach ($paymentMethods['storedPaymentMethods'] ?? [] as $key => $paymentMethod) {

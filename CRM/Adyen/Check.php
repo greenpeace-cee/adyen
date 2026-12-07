@@ -44,7 +44,7 @@ class CRM_Adyen_Check {
 
   /**
    * @return array
-   * @throws \CiviCRM_API3_Exception
+   * @throws \CRM_Core_Exception
    */
   public function checkRequirements() {
     $this->checkExtensionMjwshared();
@@ -97,7 +97,7 @@ class CRM_Adyen_Check {
   }
 
   /**
-   * @throws \CiviCRM_API3_Exception
+   * @throws \CRM_Core_Exception
    */
   private function checkExtensionMjwshared() {
     // mjwshared: required. Requires min version
@@ -134,7 +134,7 @@ class CRM_Adyen_Check {
   }
 
   /**
-   * @throws \CiviCRM_API3_Exception
+   * @throws \CRM_Core_Exception
    */
   private function checkExtensionFirewall() {
     $extensionName = 'firewall';

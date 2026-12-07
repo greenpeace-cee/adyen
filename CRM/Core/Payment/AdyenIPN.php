@@ -163,7 +163,7 @@ class CRM_Core_Payment_AdyenIPN {
    * @param array $webhookEvent
    *
    * @return bool TRUE on success.
-   * @throws \API_Exception
+   * @throws \CRM_Core_Exception
    * @throws \Civi\API\Exception\UnauthorizedException
    */
   public function processQueuedWebhookEvent(array $webhookEvent) :bool {

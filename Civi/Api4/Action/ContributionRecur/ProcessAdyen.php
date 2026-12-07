@@ -113,7 +113,7 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
       $this->generateTemplateContribution($cr);
       $cn = CRM_Contribute_BAO_ContributionRecur::getTemplateContribution($cr['id']);
     }
-    $cnStatus = CRM_Contribute_BAO_Contribution::buildOptions('contribution_status_id', 'validate')[$cn['contribution_status_id']];
+    $cnStatus = \CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $cn['contribution_status_id']);
     switch ($cnStatus) {
       case "Template":
       case "Completed":

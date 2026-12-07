@@ -123,7 +123,7 @@ class Report {
    * Check if this report is a duplicate
    *
    * @return bool
-   * @throws \API_Exception
+   * @throws \CRM_Core_Exception
    * @throws \Civi\API\Exception\UnauthorizedException
    */
   protected function isDuplicate() {
@@ -242,7 +242,7 @@ class Report {
    * Get the user agent for HTTP requests
    *
    * @return string|null
-   * @throws \CiviCRM_API3_Exception
+   * @throws \CRM_Core_Exception
    */
   public static function getUserAgent() {
     if (is_null(self::$userAgent)) {
