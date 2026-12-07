@@ -145,7 +145,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
       Civi::log()->notice("[adyen] attemptPayment is about to submit a payment request against the payment token for ContributionRecur id {$contribution['contribution_recur_id']} (Contribution ID {$contribution['id']}) expired at {$recurAndToken['payment_token.expiry_date']}. This might still succeed due to Adyen’s 'Account updater' feature.");
     }
 
-    $service = $this->adyenFactory(\Adyen\Service\Checkout::class, $this->client);
+    $service = $this->adyenFactory(\Adyen\Service\Checkout\PaymentsApi::class, $this->client);
     $params = [
       'amount'        => [
         'currency' => $contribution['currency'],
@@ -170,7 +170,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
       // 'clientKey'                => $this->getClientKey(),
     ];
 
-    $result = $service->payments($params);
+    $result = $service->payments(new \Adyen\Model\Checkout\PaymentRequest($params))->toArray();
     if (in_array($result['resultCode'] ?? '', ['Received', 'Authorised'])) {
       // Looks good. The caller should store pspReference as a trxn id.
       $result['success'] = TRUE;
@@ -190,11 +190,11 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
    * @throws \Adyen\AdyenException
    */
   public function getStoredPaymentMethod(string $shopperReference) {
-    $checkout = new \Adyen\Service\Checkout($this->client);
-    return $checkout->paymentMethods([
+    $checkout = new \Adyen\Service\Checkout\PaymentsApi($this->client);
+    return $checkout->paymentMethods(new \Adyen\Model\Checkout\PaymentMethodsRequest([
       'merchantAccount' => $this->getMerchantAccount(),
       'shopperReference' => $shopperReference,
-    ]);
+    ]))->toArray();
   }
 
 

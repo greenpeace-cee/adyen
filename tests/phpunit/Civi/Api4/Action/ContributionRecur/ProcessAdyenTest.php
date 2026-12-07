@@ -625,7 +625,6 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
     $this->assertEquals([TRUE], array_values($result['contributionsProcessed']));
     $this->assertCount(1, $adyen->requests);
     $request = $adyen->requests[0];
-    unset($request['body']['applicationInfo']);
     $this->assertEquals([
       'method' => 'post',
       'url' => $url,
