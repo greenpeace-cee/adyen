@@ -4,16 +4,16 @@ namespace Civi\Api4\Action\ContributionRecur;
 use Civi\Api4\ContributionRecur;
 use Civi\Api4\Contribution;
 use Civi\Api4\Generic\Result;
+use Civi\Api4\Payment;
 use Civi\Core\Event\GenericHookEvent;
 use CRM_Core_Exception;
 use CRM_Core_Lock;
 use CRM_Core_Payment_Adyen;
 use CRM_Core_Transaction;
 use CRM_Contribute_BAO_ContributionRecur;
-use CRM_Contribute_BAO_Contribution;
 
-class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
-{
+class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction {
+
   /**
    *
    */
@@ -43,14 +43,14 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
    * Generate Pending contributions from Adyen ContributionRecur records.
    *
    * @return array
-   *    ...of created contribution IDs, keyed by ContributionRecur ID.
+   *   ...of created contribution IDs, keyed by ContributionRecur ID.
    *    Special case: A contribution ID of zero means one needs to be created
    *    but is waiting on another Pending Contribution.
    */
   public function generatePendingContributions(): array {
     $dueRecurs = ContributionRecur::get(FALSE)
       ->addWhere('payment_processor_id.payment_processor_type_id:name', '=', 'Adyen')
-      ->addWhere('payment_processor_id.is_active', '=', true)
+      ->addWhere('payment_processor_id.is_active', '=', TRUE)
       ->addWhere('next_sched_contribution_date', '<=', 'today')
       ->addWhere('is_test', 'IN', [0, 1])
       ->addClause(
@@ -59,8 +59,8 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
         ['AND',
           [
             ['contribution_status_id:name', 'IN', ['Failing', 'Overdue']],
-            ['failure_retry_date', '<=', 'today']
-          ]
+            ['failure_retry_date', '<=', 'today'],
+          ],
         ])
       // ->setDebug(TRUE)
       ->execute();
@@ -112,15 +112,17 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
       $this->generateTemplateContribution($cr);
       $cn = CRM_Contribute_BAO_ContributionRecur::getTemplateContribution($cr['id']);
     }
-    $cnStatus = CRM_Contribute_BAO_Contribution::buildOptions('contribution_status_id', 'validate')[$cn['contribution_status_id']];
+    $cnStatus = \CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $cn['contribution_status_id']);
     switch ($cnStatus) {
       case "Template":
       case "Completed":
       case "Cancelled":
         break;
+
       case "Pending":
         \Civi::log()->warning("[adyen]: ContributionRecur $cr[id] is due for another Contribution ($cnDate), but there is already a pending one (id:$cn[id], $cn[receive_date]). We will not create another pending contribution until that one is Completed.");
         return 0;
+
       default:
         $this->generateTemplateContribution($cr);
         $cn = CRM_Contribute_BAO_ContributionRecur::getTemplateContribution($cr['id']);
@@ -142,6 +144,7 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
     // we need to explicitly set payment_instrument_id here, otherwise it will
     // be taken from the payment *processor* (ignoring the Recur/Template instrument)
     $repeattransactionParams['payment_instrument_id'] = $cr['payment_instrument_id'];
+    // API4 has no equivalent of repeattransaction.
     $cnPending = civicrm_api3('Contribution', 'repeattransaction', $repeattransactionParams);
 
     /** @var CRM_Core_Payment_Adyen $paymentProcessor */
@@ -150,9 +153,9 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
     // We can not supply an invoice_id to repeattransaction, and anyway we want to use the Contribution ID
     // which hadn't existed at that point. This invoice_id will be passed to Adyen as a merchantReference.
     Contribution::update(FALSE)
-    ->addWhere('id', '=', $cnPending['id'])
-    ->addValue('invoice_id', "{$invoicePrefix}-cn{$cnPending['id']}-cr{$cr['id']}")
-    ->execute();
+      ->addWhere('id', '=', $cnPending['id'])
+      ->addValue('invoice_id', "{$invoicePrefix}-cn{$cnPending['id']}-cr{$cr['id']}")
+      ->execute();
 
     return (int) $cnPending['id'];
   }
@@ -162,8 +165,8 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
    */
   public function processPendingContributions(): array {
     $contributions = Contribution::get(FALSE)
-    ->addSelect('*', 'cr.payment_processor_id', 'payment_instrument_id:name')
-    ->addWhere('is_test', 'IN', [0, 1])
+      ->addSelect('*', 'cr.payment_processor_id', 'payment_instrument_id:name')
+      ->addWhere('is_test', 'IN', [0, 1])
     // The commented version did not work
     // ->addJoin('ContributionRecur AS cr', 'INNER', NULL,
     //   ['cr.id', '=', 'contribution_recur_id'],
@@ -171,18 +174,18 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
     //   ['cr.payment_processor_id.is_active', '=', 1],
     //   ['cr.payment_processor_id.payment_processor_type_id:name', '=', '"Adyen"'],
     // )
-    ->addJoin('ContributionRecur AS cr', 'INNER',
+      ->addJoin('ContributionRecur AS cr', 'INNER',
       ['contribution_recur_id', '=', 'cr.id'],
       ['cr.contribution_status_id:name', 'IN', ['In Progress', 'Overdue', 'Failing']],
     )
-    ->addJoin('PaymentProcessor AS pp', 'INNER', ['cr.payment_processor_id', '=', 'pp.id'], ['pp.is_active', '=', 1])
-    ->addJoin('PaymentProcessorType AS ppt', 'INNER', ['pp.payment_processor_type_id', '=', 'ppt.id'], ['ppt.name', '=', '"Adyen"'])
-    ->addJoin('Contact AS ct', 'INNER', NULL,
+      ->addJoin('PaymentProcessor AS pp', 'INNER', ['cr.payment_processor_id', '=', 'pp.id'], ['pp.is_active', '=', 1])
+      ->addJoin('PaymentProcessorType AS ppt', 'INNER', ['pp.payment_processor_type_id', '=', 'ppt.id'], ['ppt.name', '=', '"Adyen"'])
+      ->addJoin('Contact AS ct', 'INNER', NULL,
       ['contact_id', '=', 'ct.id'],
       ['ct.is_deleted', '=', FALSE],
     )
-    ->addWhere('contribution_status_id:name', '=', 'Pending')
-    ->execute();
+      ->addWhere('contribution_status_id:name', '=', 'Pending')
+      ->execute();
 
     $results = [];
     foreach ($contributions as $contribution) {
@@ -209,9 +212,11 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
       $result = $paymentProcessor->attemptPayment($contribution);
     }
     catch (\Adyen\AdyenException $e) {
-      // PayPal tokens revoked by the donor fail with "PaymentDetail not found".
-      // Keep failing hard for other payment methods, where this indicates a bug.
-      if ((string) $e->getAdyenErrorCode() !== '803' || ($contribution['payment_instrument_id:name'] ?? NULL) !== 'PayPal') {
+      // PayPal tokens revoked by the donor fail with "PaymentDetail not found"
+      // (803) or "No active payment details found for shopper reference"
+      // (803_3). Keep failing hard for other payment methods, where this
+      // indicates a bug.
+      if (!in_array((string) $e->getAdyenErrorCode(), ['803', '803_3'], TRUE) || ($contribution['payment_instrument_id:name'] ?? NULL) !== 'PayPal') {
         throw $e;
       }
       $result = ['success' => FALSE, 'refusalReasonCode' => '50', 'refusalReason' => $e->getMessage()];
@@ -223,20 +228,21 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
 
       // Q. how to record it complete?
       // A. add a Payment, with the PSP.
-      $paymentCreateParams = [
-        'contribution_id'                   => $contribution['id'],
-        'total_amount'                      => $contribution['total_amount'],
-        'trxn_id'                           => $result['pspReference'],
-        'trxn_date'                         => date('Y-m-d H:i:s'),
-        'is_send_contribution_notification' => FALSE, /* @todo? */
-        'card_type_id'                      => $this->getCardType($result),
-        'pan_truncation'                    => $this->getPanTruncation($result),
-        'payment_processor_id'              => $paymentProcessorID,
-        // we need to set this explicitly, otherwise core will overwrite with the
-        // payment processor payment instrument
-        'payment_instrument_id'             => $contribution['payment_instrument_id'],
-      ];
-      $result = civicrm_api3('Payment', 'create', $paymentCreateParams);
+      Payment::create(FALSE)
+        ->setNotificationForCompleteOrder(FALSE)
+        ->setValues([
+          'contribution_id'       => $contribution['id'],
+          'total_amount'          => $contribution['total_amount'],
+          'trxn_id'               => $result['pspReference'],
+          'trxn_date'             => date('Y-m-d H:i:s'),
+          'card_type_id'          => $this->getCardType($result),
+          'pan_truncation'        => $this->getPanTruncation($result),
+          'payment_processor_id'  => $paymentProcessorID,
+          // we need to set this explicitly, otherwise core will overwrite with the
+          // payment processor payment instrument
+          'payment_instrument_id' => $contribution['payment_instrument_id'],
+        ])
+        ->execute();
       $returnValue = TRUE;
       $crUpdates = [
         'failure_count'               => 0,
@@ -263,7 +269,7 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
         ->execute();
 
       $crUpdates = [
-        'failure_count'               => $previousFailureCount+1,
+        'failure_count'               => $previousFailureCount + 1,
         'contribution_status_id:name' => 'Failing',
       ];
 
@@ -289,9 +295,9 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
     }
 
     ContributionRecur::update(FALSE)
-    ->addWhere('id', '=', $contribution['contribution_recur_id'])
-    ->setValues($crUpdates)
-    ->execute();
+      ->addWhere('id', '=', $contribution['contribution_recur_id'])
+      ->setValues($crUpdates)
+      ->execute();
 
     return $returnValue;
   }
@@ -331,6 +337,7 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
     \Civi::log()->notice("[adyen] Creating Template contribution for ContributionRecur {$cr['id']}");
     return Contribution::create(FALSE)
       ->addValue('is_template', TRUE)
+      ->addValue('is_test', $cr['is_test'])
       ->addValue('contact_id', $cr['contact_id'])
       ->addValue('financial_type_id', $cr['financial_type_id'])
       ->addValue('payment_instrument_id', $cr['payment_instrument_id'])

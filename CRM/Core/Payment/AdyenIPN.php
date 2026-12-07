@@ -9,6 +9,7 @@
  +--------------------------------------------------------------------+
  */
 
+use Civi\Adyen\NotificationSignature;
 use Civi\Adyen\WebhookException;
 use Civi\Api4\PaymentprocessorWebhook;
 use Civi\Adyen\WebhookEventHandler;
@@ -18,51 +19,24 @@ use Civi\Adyen\WebhookEventHandler;
  */
 class CRM_Core_Payment_AdyenIPN {
 
-  // use CRM_Core_Payment_MJWIPNTrait;
-
   /**
    * @var \CRM_Core_Payment_Adyen Payment processor
    */
   protected $_paymentProcessor;
+
+  /**
+   * @var array
+   */
+  public $events;
 
   public function __construct(?CRM_Core_Payment_Adyen $paymentObject = NULL) {
     $this->_paymentProcessor = $paymentObject;
   }
 
   /**
-   * Returns TRUE if we handle this event type, FALSE otherwise
-   * @param string $eventType
-   *
-   * @return bool
-   */
-  public function setEventType($eventType) {
-    $this->eventType = $eventType;
-    if (!in_array($this->eventType, CRM_Adyen_Webhook::getDefaultEnabledEvents())) {
-      return FALSE;
-    }
-    return TRUE;
-  }
-
-  /**
-   * Set and initialise the paymentProcessor object
-   * @param int $paymentProcessorID
-   *
-   * @throws \Civi\Payment\Exception\PaymentProcessorException
-   */
-  public function setPaymentProcessor($paymentProcessorID) {
-    try {
-      $this->_paymentProcessor = \Civi\Payment\System::singleton()->getById($paymentProcessorID);
-    }
-    catch (Exception $e) {
-      throw new \RuntimeException('Failed to get payment processor: ' . $e->getMessage());
-    }
-  }
-
-  /**
    * Check incoming input for validity and extract the data.
    *
-   * Alters $this->events and sets
-   * $this->paymentProcessorObject unless already set.
+   * Sets $this->events.
    *
    * http request
    *   -> paymentClass::handlePaymentNotification()
@@ -71,7 +45,7 @@ class CRM_Core_Payment_AdyenIPN {
    *
    * @throws Civi\Adyen\WebhookException if signature does not match.
    *
-   * @param string $raw_payload
+   * @param string $rawPayload
    *
    * @return void
    * @throws \Adyen\AdyenException
@@ -98,21 +72,7 @@ class CRM_Core_Payment_AdyenIPN {
         throw new WebhookException('Invalid notification: no HMAC signature provided');
       }
 
-      // verify HMAC
-      $hmacValid = FALSE;
-      $sig = new \Adyen\Util\HmacSignature();
-      // iterate through all enabled HMAC keys and find one that verifies
-      // we need to support multiple HMAC keys to support rotation
-      foreach ($this->getPaymentProcessor()->getHMACKeys() as $hmacKey) {
-        \Civi::log()->debug("Trying key $hmacKey");
-        $hmacValid = $sig->isValidNotificationHMAC($hmacKey, $item);
-        if ($hmacValid) {
-          // we found a valid signature, done
-          break;
-        }
-      }
-
-      if (!$hmacValid) {
+      if (!NotificationSignature::isValid($item, $this->getPaymentProcessor()->getHMACKeys())) {
         throw new WebhookException('Invalid notification: HMAC verification failed');
       }
 
@@ -146,7 +106,8 @@ class CRM_Core_Payment_AdyenIPN {
         $records[] = [
           'event_id'   => $event['eventDate'],
           'trigger'    => $event['eventCode'],
-          'identifier' => $event['pspReference'], // We don't strictly need this but it might be useful for troubleshooting
+          // We don't strictly need this but it might be useful for troubleshooting
+          'identifier' => $event['pspReference'],
           'data'       => json_encode($event),
         ];
       }
@@ -155,9 +116,9 @@ class CRM_Core_Payment_AdyenIPN {
         // because we filter out events we don't need, there may not be any
         // records to record.
         \Civi\Api4\PaymentprocessorWebhook::save(FALSE)
-        ->setRecords($records)
-        ->setDefaults(['payment_processor_id' => $this->getPaymentProcessor()->getID(), 'created_date' => 'now'])
-        ->execute();
+          ->setRecords($records)
+          ->setDefaults(['payment_processor_id' => $this->getPaymentProcessor()->getID(), 'created_date' => 'now'])
+          ->execute();
       }
 
       \Civi::log()->info("OK: " . count($records) . " webhook events queued for background processing.");
@@ -175,7 +136,7 @@ class CRM_Core_Payment_AdyenIPN {
       http_response_code(500);
       header('Content-Type: application/json');
       echo $body;
-      exit();
+      CRM_Utils_System::civiExit();
     }
   }
 
@@ -185,7 +146,7 @@ class CRM_Core_Payment_AdyenIPN {
    * @param array $webhookEvent
    *
    * @return bool TRUE on success.
-   * @throws \API_Exception
+   * @throws \CRM_Core_Exception
    * @throws \Civi\API\Exception\UnauthorizedException
    */
   public function processQueuedWebhookEvent(array $webhookEvent) :bool {
@@ -207,4 +168,5 @@ class CRM_Core_Payment_AdyenIPN {
 
     return $processingResult->status == 'success';
   }
+
 }

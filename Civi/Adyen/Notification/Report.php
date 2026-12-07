@@ -3,6 +3,7 @@
 namespace Civi\Adyen\Notification;
 
 use Civi\Adyen\Configuration;
+use Civi\Adyen\NotificationSignature;
 use Civi\Adyen\Report\Parser;
 use Civi\Adyen\Report\Processor;
 use Civi\Api4\AdyenNotification;
@@ -17,8 +18,6 @@ use GuzzleHttp\Client;
  * @package Civi\Adyen\Notification
  */
 class Report {
-
-  public static $userAgent = NULL;
 
   private $id;
   private $merchantAccount;
@@ -50,23 +49,17 @@ class Report {
       $this->processingOrder = $batchNumber[1];
     }
 
-    // verify HMAC
-    $hmacValid = FALSE;
-    $sig = new \Adyen\Util\HmacSignature();
-    // iterate through all enabled HMAC keys and find one that verifies
-    // we need to support multiple HMAC keys to support rotation
-    foreach (Configuration::getMerchantConfiguration($this->merchantAccount, 'hmacKeys') as $hmacKey) {
-      $hmacValid = $sig->isValidNotificationHMAC($hmacKey, $this->notification);
-      if ($hmacValid) {
-        // we found a valid signature, done
-        break;
-      }
-    }
-
     // TODO: maybe add `&& !CRM_Utils_System::isDevelopment()`? YAGNI for now ...
-    if (!$hmacValid) {
+    if (!NotificationSignature::isValid($this->notification, Configuration::getMerchantConfiguration($this->merchantAccount, 'hmacKeys'))) {
       throw new \Exception('Invalid notification: HMAC verification failed');
     }
+  }
+
+  /**
+   * Sets the Guzzle handler used to download reports (for tests).
+   */
+  public static function setHttpHandler(?callable $handler): void {
+    \Civi::$statics[__CLASS__]['httpHandler'] = $handler;
   }
 
   public function setId($id) {
@@ -128,7 +121,7 @@ class Report {
    * Check if this report is a duplicate
    *
    * @return bool
-   * @throws \API_Exception
+   * @throws \CRM_Core_Exception
    * @throws \Civi\API\Exception\UnauthorizedException
    */
   protected function isDuplicate() {
@@ -167,23 +160,25 @@ class Report {
   }
 
   private function fetchReport() {
-    // we accept any kind of HTTPS URL, which technically makes this an SSRF
-    // Adyen doesn't really make any guarantees re: the URL, so there's not
-    // a whole lot we can do at this level other than hope our PSP isn't trying
-    // to pwn us
-    if (parse_url($this->reportUrl, PHP_URL_SCHEME) != 'https') {
-      throw new \Exception('Report URL must be HTTPS');
+    // The HMAC signature doesn't cover the URL, and the request sends the
+    // report credentials: only download from Adyen.
+    $host = strtolower((string) parse_url($this->reportUrl, PHP_URL_HOST));
+    if (parse_url($this->reportUrl, PHP_URL_SCHEME) !== 'https' || ($host !== 'adyen.com' && substr($host, -10) !== '.adyen.com')) {
+      throw new \Exception('Report URL must be an HTTPS URL on adyen.com');
     }
 
-    $client = new Client([
+    $options = [
       'timeout'         => 60,
-      'request.options' => [
-        'headers' => [
-          'Accept'     => 'text/csv',
-          'User-Agent' => self::getUserAgent(),
-        ],
+      'allow_redirects' => ['protocols' => ['https']],
+      'headers'         => [
+        'Accept'     => 'text/csv',
+        'User-Agent' => self::getUserAgent(),
       ],
-    ]);
+    ];
+    if (isset(\Civi::$statics[__CLASS__]['httpHandler'])) {
+      $options['handler'] = \Civi::$statics[__CLASS__]['httpHandler'];
+    }
+    $client = new Client($options);
     $res = $client->request('GET', $this->reportUrl, [
       'auth' => [
         Configuration::getMerchantConfiguration($this->merchantAccount, 'reportUserName'),
@@ -245,17 +240,18 @@ class Report {
    * Get the user agent for HTTP requests
    *
    * @return string|null
-   * @throws \CiviCRM_API3_Exception
+   * @throws \CRM_Core_Exception
    */
   public static function getUserAgent() {
-    if (is_null(self::$userAgent)) {
-      $version = civicrm_api3('Extension', 'getvalue', [
-        'return' => 'version',
-        'key' => \CRM_Adyen_ExtensionUtil::LONG_NAME,
-      ]);
-      self::$userAgent = 'CiviCRM/' . \CRM_Utils_System::version() . ' (' . \CRM_Adyen_ExtensionUtil::LONG_NAME . '/' . $version . ')';
+    if (!isset(\Civi::$statics[__CLASS__]['userAgent'])) {
+      $version = \Civi\Api4\Extension::get(FALSE)
+        ->addSelect('version')
+        ->addWhere('key', '=', \CRM_Adyen_ExtensionUtil::LONG_NAME)
+        ->execute()
+        ->single()['version'];
+      \Civi::$statics[__CLASS__]['userAgent'] = 'CiviCRM/' . \CRM_Utils_System::version() . ' (' . \CRM_Adyen_ExtensionUtil::LONG_NAME . '/' . $version . ')';
     }
-    return self::$userAgent;
+    return \Civi::$statics[__CLASS__]['userAgent'];
   }
 
 }

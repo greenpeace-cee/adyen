@@ -4,7 +4,6 @@ namespace Civi\Adyen;
 use Civi\Api4\Contact;
 use Civi\Api4\Contribution;
 use Civi\Api4\Email;
-use http\Exception\InvalidArgumentException;
 use StdClass;
 
 /**
@@ -32,28 +31,6 @@ class WebhookEventHandler {
    */
   protected $contactID = NULL;
 
-  // Properties of the event.
-
-  /**
-   * @var string The date/time the charge was made
-   */
-  protected $receive_date = NULL;
-
-  /**
-   * @var float The amount paid
-   */
-  protected $amount = 0.0;
-
-  /**
-   * @var float The fee charged
-   */
-  protected $fee = 0.0;
-
-  /**
-   * @var array The current contribution
-   */
-  protected $contribution = NULL;
-
   /**
    * Create a new handler.
    */
@@ -73,8 +50,8 @@ class WebhookEventHandler {
 
     $return = (object) [
       'status' => 'success',
-      'message' =>  '',
-      'exception' => NULL
+      'message' => '',
+      'exception' => NULL,
     ];
     try {
       switch ($this->eventData['eventCode']) {
@@ -83,7 +60,6 @@ class WebhookEventHandler {
         break;
 
       default:
-
         throw new WebhookEventIgnoredException(ts('Event ignored (normal - we do not process "%1" events)', [1 => $this->eventData['eventCode']]));
       }
     }
@@ -110,8 +86,6 @@ class WebhookEventHandler {
    * and typically,
    * Adyen.pspReference === Contribution.trxn_id
    *
-   * @param array $event
-   *
    * @return mixed
    * @throws \Exception
    */
@@ -127,8 +101,6 @@ class WebhookEventHandler {
    *
    * Adyen.merchantReference === Contribution.invoice_id
    *
-   * @param array $event
-   *
    * @return mixed
    * @throws \Exception
    */
@@ -140,8 +112,6 @@ class WebhookEventHandler {
   }
 
   /**
-   * @param array $event
-   *
    * @return float
    */
   public function getAmountFromEvent(): float {
@@ -149,8 +119,6 @@ class WebhookEventHandler {
   }
 
   /**
-   * @param array $event
-   *
    * @return string
    */
   private function getCurrencyFromEvent(): string {
@@ -160,7 +128,7 @@ class WebhookEventHandler {
   private function extractName(string $name): array {
     $name = trim($name);
     $last_name = (strpos($name, ' ') === FALSE) ? NULL : preg_replace('#.*\s([\w-]*)$#', '$1', $name);
-    $first_name = trim(preg_replace('#' . preg_quote($last_name ?? '','#') . '#', '', $name));
+    $first_name = trim(preg_replace('#' . preg_quote($last_name ?? '', '#') . '#', '', $name));
     if (empty($first_name)) {
       $first_name = NULL;
     }
@@ -181,21 +149,26 @@ class WebhookEventHandler {
     $firstName = $name[0] ?? NULL;
     $lastName = $name[1] ?? NULL;
 
-    $contact = Contact::get(FALSE)
-      ->addWhere('contact_type:name', '=', 'Individual');
-    if (!empty($firstName)) {
-      $contact->addWhere('first_name', '=', $firstName);
-    }
-    if (!empty($lastName)) {
-      $contact->addWhere('last_name', '=', $lastName);
-    }
+    // Reuse a contact only if the shopper email matches.
     if (!empty($email)) {
-      $contact->addJoin('Email AS email', 'LEFT');
-      $contact->addWhere('email.email', '=', $email);
-    }
-    $contact = $contact->execute()->first();
-    if (!empty($contact)) {
-      return $contact['id'];
+      $contact = Contact::get(FALSE)
+        ->addSelect('id')
+        ->addWhere('contact_type:name', '=', 'Individual')
+        ->addJoin('Email AS email', 'INNER')
+        ->addWhere('email.email', '=', $email)
+        ->addOrderBy('id')
+        ->setLimit(1);
+      if (!empty($firstName)) {
+        $contact->addWhere('first_name', '=', $firstName);
+      }
+      if (!empty($lastName)) {
+        $contact->addWhere('last_name', '=', $lastName);
+      }
+      $contact = $contact->execute()->first();
+      if (!empty($contact)) {
+        $this->contactID = $contact['id'];
+        return;
+      }
     }
 
     $newContact = Contact::create(FALSE)
@@ -230,14 +203,9 @@ class WebhookEventHandler {
   public function processAuthorisationEvent() :string {
 
     $trxnID = $this->getPaymentTrxnIDFromEvent();
-    // The authorization for the card was not successful so we ignore it.
-    if (empty($this->eventData['success'])) {
-      throw new WebhookEventIgnoredException('Ignoring Authorization not successful for merchant Reference: ' . $trxnID);
-    }
-
     $invoiceID = $this->getContributionInvoiceIDFromEvent();
 
-    // The authorization for the card was successful so we create a contribution if we don't already have one.
+    // Successful authorizations create a contribution if we don't already have one.
     $contribution = Contribution::get(FALSE)
       ->addSelect('id', 'contact_id', 'contribution_recur_id', 'invoice_id', 'trxn_id', 'receive_date')
       ->addWhere('invoice_id', '=', $invoiceID)
@@ -245,6 +213,10 @@ class WebhookEventHandler {
       ->execute()
       ->first();
     if (empty($contribution)) {
+      // The authorization for the card was not successful so we ignore it.
+      if (!filter_var($this->eventData['success'] ?? FALSE, FILTER_VALIDATE_BOOLEAN)) {
+        throw new WebhookEventIgnoredException('Ignoring Authorization not successful for pspReference: ' . $trxnID);
+      }
       switch ($this->extraConfig['unmatchedContributionBehaviour'] ?? 'create') {
         case 'retry':
           throw new WebhookEventRetryException('Cannot find contribution with invoice_id=' . $invoiceID);
@@ -267,7 +239,7 @@ class WebhookEventHandler {
     $message .= " {$contribution['id']}, invoice_id {$contribution['invoice_id']}, trxn_id {$contribution['trxn_id']}.";
 
     // Now we know that we have the contact and the contribution, see if we need to update the payment method details.
-    if ( !empty($contribution['contribution_recur_id'])
+    if (!empty($contribution['contribution_recur_id'])
       && !empty($this->eventData['additionalData']['cardSummary'])
       && !empty($this->eventData['additionalData']['expiryDate'])
       && !empty($this->eventData['additionalData']['paymentMethod'])
@@ -275,9 +247,9 @@ class WebhookEventHandler {
       ) {
       // This belongs to a recur, and we have card details.
       $result = \Civi\Api4\ContributionRecur::get(FALSE)
-      ->addSelect('payment_token_id.id', 'payment_token_id.expiry_date', 'payment_token_id.masked_account_number')
-      ->addWhere('id', '=', $contribution['contribution_recur_id'])
-      ->execute()->first();
+        ->addSelect('payment_token_id.id', 'payment_token_id.expiry_date', 'payment_token_id.masked_account_number')
+        ->addWhere('id', '=', $contribution['contribution_recur_id'])
+        ->execute()->first();
       if (!empty($result['payment_token_id.id'])) {
         // We have the payment token for this recur.
         $updates = [];
@@ -296,9 +268,9 @@ class WebhookEventHandler {
         }
         if ($updates) {
           \Civi\Api4\PaymentToken::update(FALSE)
-          ->addWhere('id', '=', $result['payment_token_id.id'])
-          ->setValues($updates)
-          ->execute();
+            ->addWhere('id', '=', $result['payment_token_id.id'])
+            ->setValues($updates)
+            ->execute();
           $message .= " Updated payment token details " . json_encode($updates) . " from original: " . json_encode($result);
         }
       }
@@ -331,13 +303,14 @@ class WebhookEventHandler {
   /**
    * Create a completed contribution for this authorized payment.
    *
-   * @return array for the contribution created containing
-   *    id, contribution_recur_id (null), invoice_id, trxn_id
+   * @return array
+   *   The contribution: id, contact_id, contribution_recur_id, invoice_id,
+   *   trxn_id, receive_date
    */
   public function createNewContributionFromAuthorizedPayment(): array {
 
     $amount = $this->getAmountFromEvent();
-    $date = $this->eventData['eventDate'] ?? date('Y-m-d H:i:s');
+    $date = date('Y-m-d H:i:s', strtotime($this->eventData['eventDate'] ?? 'now'));
     $orderCreateParams = [
       'receive_date' => $date,
       'total_amount' => $amount,
@@ -347,38 +320,25 @@ class WebhookEventHandler {
       // @fixme: This should probably be configurable
       'financial_type_id' => 'Donation',
       'payment_instrument_id' => 'Credit Card',
-      "line_items"  => [
-        // Main (only) group
-        [
-          "params" => [],
-          "line_item" => [
-            // Line items belonging to the group
-            [
-              "qty" => 1,
-              "unit_price" => $amount,
-              "line_total" => $amount,
-              "price_field_id" => 1,
-              "price_field_value_id" => 1,
-            ]
-          ]
-        ]
-      ]
     ];
+    // API3, because API4 Order.create needs explicit line items. Without them,
+    // API3 uses the default contribution price set.
     $contribution = civicrm_api3('Order', 'create', $orderCreateParams);
 
     // Now add the payment
-    $paymentCreateParams = [
-      'contribution_id'                   => $contribution['id'],
-      'total_amount'                      => $amount,
-      'trxn_id'                           => $this->getPaymentTrxnIDFromEvent(),
-      'trxn_date'                         => $date,
-      'is_send_contribution_notification' => FALSE, /* @todo? */
-    ];
-    civicrm_api3('Payment', 'create', $paymentCreateParams);
+    \Civi\Api4\Payment::create(FALSE)
+      ->setNotificationForCompleteOrder(FALSE)
+      ->setValues([
+        'contribution_id' => $contribution['id'],
+        'total_amount'    => $amount,
+        'trxn_id'         => $this->getPaymentTrxnIDFromEvent(),
+        'trxn_date'       => $date,
+      ])
+      ->execute();
 
     // Reload the contribution.
     $contribution = Contribution::get(FALSE)
-    ->addSelect('id', 'contact_id', 'contribution_recur_id', 'invoice_id', 'trxn_id', 'receive_date')
+      ->addSelect('id', 'contact_id', 'contribution_recur_id', 'invoice_id', 'trxn_id', 'receive_date')
       ->addWhere('id', '=', $contribution['id'])
       ->addWhere('is_test', 'IN', [0, 1])
       ->execute()
@@ -386,5 +346,5 @@ class WebhookEventHandler {
 
     return $contribution;
   }
-}
 
+}

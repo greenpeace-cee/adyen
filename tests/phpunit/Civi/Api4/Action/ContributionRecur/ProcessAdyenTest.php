@@ -1,47 +1,20 @@
 <?php
 namespace Civi\Api4\Action\ContributionRecur;
 
-// use CRM_Adyen_ExtensionUtil as E;
-use Civi\Test\HeadlessInterface;
-use Civi\Core\HookInterface;
-use Civi\Test\TransactionalInterface;
-use Civi\Test\CiviEnvBuilder;
+use Civi\Adyen\Test\AdyenTestCase;
+use Civi\Adyen\Test\FakeAdyenHttpClient;
 use Civi\Api4\Contact;
 use Civi\Api4\ContributionRecur;
 use Civi\Api4\Contribution;
-use Civi\Api4\Action\ContributionRecur\ProcessAdyen;
-
-if (!defined('ADYEN_PHPUNIT_TEST')) {
-  define('ADYEN_PHPUNIT_TEST', TRUE);
-}
+use Civi\Core\HookInterface;
 
 /**
  * Tests the ContributionRecur.processAdyen API4 action.
  *
- * Tips:
- *  - With HookInterface, you may implement CiviCRM hooks directly in the test class.
- *    Simply create corresponding functions (e.g. "hook_civicrm_post(...)" or similar).
- *  - With TransactionalInterface, any data changes made by setUp() or test****() functions will
- *    rollback automatically -- as long as you don't manipulate schema or truncate tables.
- *    If this test needs to manipulate schema or truncate tables, then either:
- *       a. Do all that using setupHeadless() and Civi\Test.
- *       b. Disable TransactionalInterface, and handle all setup/teardown yourself.
- *
  * @group headless
  */
-class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessInterface, HookInterface, TransactionalInterface {
+class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
 
-
-  /** @var array holds the data for the test mode processor */
-  public array $testModePaymentProcessorConfig;
-
-  /** @var \CRM_Core_Payment_Adyen */
-  public \CRM_Core_Payment_Adyen $testModePaymentProcessorObject;
-
-
-  /**
-   * Holds the primary test ContributionRecur ID
-   */
   protected int $contactID;
 
   /**
@@ -67,23 +40,8 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
   protected ?string $overrideNextSchedDate;
 
   protected bool $hookWasCalled = FALSE;
-  /**
-   * Setup used when HeadlessInterface is implemented.
-   *
-   * Civi\Test has many helpers, like install(), uninstall(), sql(), and sqlFile().
-   *
-   * @link https://github.com/civicrm/org.civicrm.testapalooza/blob/master/civi-test.md
-   *
-   * @return \Civi\Test\CiviEnvBuilder
-   *
-   * @throws \CRM_Extension_Exception_ParseException
-   */
-  public function setUpHeadless(): CiviEnvBuilder {
-    return \Civi\Test::headless()
-      ->install('mjwshared')
-      ->installMe(__DIR__)
-      ->apply();
-  }
+
+  protected ?\Civi\Core\Event\GenericHookEvent $nextSchedDateEvent = NULL;
 
   /**
    * Creates an Adyen payment processor,
@@ -95,56 +53,7 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
   public function setUp():void {
     parent::setUp();
 
-    $this->testModePaymentProcessorConfig = \Civi\Api4\PaymentProcessor::save(FALSE)
-    ->setReload(TRUE)
-    ->setDefaults([
-      'payment_processor_type_id:name' => "Adyen",
-      'name'                           => "Adyen",
-      'class_name'                     => 'Payment_Adyen',
-      'billing_mode'                   => 1, // ?
-      'description'                    => "Set up by test script",
-      'is_active'                      => 1,
-      'is_recur'                       => 1,
-      'payment_type'                   => 1,
-      'url_api'                        => 'http://notused.example.org',
-      'payment_instrument_id:name'     => "Credit Card",
-      'domain_id'                      => 1,
-    ])
-    ->setRecords([
-      [
-        'is_test'   => 1,
-        'user_name' => "fake_test_api_user",
-        'password'  => 'fake_password',
-        'signature' => json_encode([
-          'clientKey' => 'test_DUMMYCLIENTKEY',
-          'urlPrefix' => '', // only used for live mode.
-          'hmacKeys'  => [
-            'SECRET_HMAC_KEY_1',
-            'SECRET_HMAC_KEY_2',
-          ],
-          'retryPolicy' => [
-            '+1 day', '+1 week', 'skip'
-          ]
-        ], JSON_PRETTY_PRINT),
-      ],
-      [
-        'is_test'   => 0,
-        'user_name' => "fake_live_api_user",
-        'password'  => 'fake_live_password',
-        'signature' => json_encode([
-          'clientKey' => 'live_DUMMYCLIENTKEY',
-          'urlPrefix' => '', // only used for live mode.
-          'hmacKeys'  => [
-            'SECRET_HMAC_KEY_3',
-            'SECRET_HMAC_KEY_4',
-          ]
-        ], JSON_PRETTY_PRINT),
-      ],
-    ])
-    ->execute()->first();
-
-    /** @var \CRM_Core_Payment_Adyen */
-    $this->testModePaymentProcessorObject = \Civi\Payment\System::singleton()->getByProcessor($this->testModePaymentProcessorConfig);
+    $this->setProcessorConfig($this->testProcessor['id'], ['retryPolicy' => ['+1 day', '+1 week', 'skip']]);
 
     // Create a contact, PaymentToken, a ContributionRecur and a completed Contribution, simulating entities created by existing outside processes.
     $this->contactID = Contact::create(FALSE)
@@ -152,14 +61,14 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
 
     // Create a dummy payment token.
     $this->paymentTokenID = \Civi\Api4\PaymentToken::create(FALSE)
-    ->setValues([
-      'contact_id' => $this->contactID,
-      'payment_processor_id' => $this->testModePaymentProcessorConfig['id'],
-      'expiry_date' => date('Ymd', strtotime('now + 1 year')),
-      'masked_account_number' => 'visa ... 4242',
-      'token' => '1234567890',
-    ])
-    ->execute()->first()['id'];
+      ->setValues([
+        'contact_id' => $this->contactID,
+        'payment_processor_id' => $this->testProcessor['id'],
+        'expiry_date' => date('Ymd', strtotime('now + 1 year')),
+        'masked_account_number' => 'visa ... 4242',
+        'token' => '1234567890',
+      ])
+      ->execute()->first()['id'];
 
     // The contribution we assume is Completed a month ago, and the
     // CR is now due today.
@@ -171,7 +80,7 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
         'contact_id'                   => $this->contactID,
         'amount'                       => '1.23',
         'currency'                     => 'EUR',
-        'financial_type_id'            => 1,
+        'financial_type_id:name'       => 'Donation',
         'frequency_unit'               => 'month',
         'frequency_interval'           => 1,
         'next_sched_contribution_date' => 'today',
@@ -179,31 +88,26 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
         'processor_id'                 => 'TEST_SHOPPER_REF',
         'contribution_status_id:name'  => 'In Progress',
         // You cannot set payment_processor_id:name - it picks the live one even though this is_test. So specificy it by ID:
-        'payment_processor_id'         => $this->testModePaymentProcessorConfig['id'],
+        'payment_processor_id'         => $this->testProcessor['id'],
         'is_test'                      => TRUE,
         'payment_instrument_id:name'   => 'Credit Card',
         'payment_token_id'             => $this->paymentTokenID,
       ])
       ->execute()->single()['id'];
 
-
     // Create initial contribution.
     $this->cn1ID = civicrm_api3('Contribution', 'create', [
       'contribution_recur_id'  => $this->crID,
       'total_amount'           => 1.23,
       'currency'               => 'EUR',
-      'contribution_status_id' => 'Completed', // xxx deprecated?
+      'contribution_status_id' => 'Completed',
       'trxn_id'                => 'CiviCRM-test-20220809023627',
       'is_test'                => TRUE,
       'receive_date'           => $dateOfFirstContribution,
-      'financial_type_id'      => 1,
+      'financial_type_id'      => 'Donation',
       'contact_id'             => $this->contactID,
-    ])['id'] ?? NULL;
+    ])['id'];
 
-  }
-
-  public function tearDown():void {
-    parent::tearDown();
   }
 
   /**
@@ -263,7 +167,7 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
         'contribution_status'   => 'Pending',
         'is_test'               => 1,
         'contribution_recur_id' => $this->crID,
-        'financial_type_id'     => 1,
+        'financial_type'        => 'Donation',
         'invoice_id'            => "CiviCRM-cn{$newContributionID}-cr{$this->crID}",
       ];
       foreach ($expectations as $key => $value) {
@@ -299,7 +203,7 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
     $next_sched_contribution_date = ContributionRecur::get(FALSE)
       ->addWhere('id', '=', $this->crID)
       ->addSelect('next_sched_contribution_date')
-      ->execute()->single()['next_sched_contribution_date'] ?? NULL;
+      ->execute()->single()['next_sched_contribution_date'];
     $this->assertEquals(substr($expectedNextSchedContributionDate, 0, 10), substr($next_sched_contribution_date, 0, 10), "Next scheduled date was not as expected.");
   }
 
@@ -308,12 +212,13 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
    */
   public function on_civi_recur_nextschedcontributiondatealter(\Civi\Core\Event\GenericHookEvent $event) {
     $this->hookWasCalled = TRUE;
+    $this->nextSchedDateEvent = $event;
     if (!empty($this->overrideNextSchedDate)) {
       $event->newDate = $this->overrideNextSchedDate;
     }
   }
 
-  public function dataForGeneratePendingContributions() {
+  public static function dataForGeneratePendingContributions(): array {
     $today = date('Y-m-d 00:00:00');
     $yesterday = date('Y-m-d 00:00:00', strtotime('yesterday'));
 
@@ -328,25 +233,21 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
     return [
       'A due, In progress CR, should result in a contribution today.' => [
         $today, 'In Progress', ['receive_date' => $today],
-        date('Y-m-d 00:00:00', strtotime('today + 1 month'))
-      ],
-      'Default next_sched_contribution_date calculation' => [
-        $today, 'In Progress', ['receive_date' => $today],
-        date('Y-m-d 00:00:00', strtotime('today + 1 month'))
+        date('Y-m-d 00:00:00', strtotime('today + 1 month')),
       ],
       'Overridden next_sched_contribution_date calculation' => [
         $today, 'In Progress', ['receive_date' => $today],
-        '='. date('Y-m-d 00:00:00', strtotime('today + 6 weeks'))
+        '=' . date('Y-m-d 00:00:00', strtotime('today + 6 weeks')),
       ],
       'An In progress CR due tomorrow, should not result in a new contribution.' => [
-        'tomorrow', 'In Progress', []
+        'tomorrow', 'In Progress', [],
       ],
       'An Overdue CR due yesterday, should result in a contribution yesterday' => [
         $yesterday, 'In Progress', ['receive_date' => $yesterday],
-        date('Y-m-d 00:00:00', strtotime('yesterday + 1 month'))
+        date('Y-m-d 00:00:00', strtotime('yesterday + 1 month')),
       ],
       'An Cancelled CR should not result in a new contribution' => [
-        $today, 'Cancelled', []
+        $today, 'Cancelled', [],
       ],
       'An In progress CR with two payments overdue should result in a contribution for a month ago, and the next payment should be a month hence.' => [
         // artfulrobot says: The thought here is that (a) this should not occur anyway, and (b) that
@@ -356,7 +257,7 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
         // to make 2 charges; or one for double the amount etc.
         $lastMonth, 'In Progress', ['receive_date' => $lastMonth],
         date('Y-m-d 00:00:00', strtotime("$lastMonth + 2 months")),
-        'no_op_warning'
+        'no_op_warning',
       ],
     ];
 
@@ -371,7 +272,7 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
       'additionalData' => [
         'paymentMethod' => 'visa',
         'cardSummary' => '1234',
-      ]
+      ],
     ]);
 
     // Call SUT
@@ -381,28 +282,28 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
     $this->assertArrayHasKey('newPending', $result);
     $this->assertArrayHasKey($this->crID, $result['newPending'], "Expect that there is a new contribution created for the CR but none was.");
     $contrib = Contribution::get(FALSE)
-    ->addJoin('EntityFinancialTrxn AS entity_financial_trxn', 'LEFT', ['entity_financial_trxn.entity_table', '=', "'civicrm_contribution'"], ['entity_financial_trxn.entity_id', '=', 'id'])
-    ->addJoin('FinancialTrxn AS financial_trxn', 'LEFT', ['financial_trxn.id', '=', 'entity_financial_trxn.financial_trxn_id'])
-    ->addWhere('id', '=', $result['newPending'][$this->crID])
-    ->addWhere('is_test', 'IN', [0, 1])
-    ->addSelect('receive_date', 'contribution_status_id:name', 'total_amount', 'trxn_id', 'contribution_recur_id', 'invoice_id', 'invoice_number', 'financial_trxn.pan_truncation', 'financial_trxn.card_type_id:name')
-    ->execute()->single();
+      ->addJoin('EntityFinancialTrxn AS entity_financial_trxn', 'LEFT', ['entity_financial_trxn.entity_table', '=', "'civicrm_contribution'"], ['entity_financial_trxn.entity_id', '=', 'id'])
+      ->addJoin('FinancialTrxn AS financial_trxn', 'LEFT', ['financial_trxn.id', '=', 'entity_financial_trxn.financial_trxn_id'])
+      ->addWhere('id', '=', $result['newPending'][$this->crID])
+      ->addWhere('is_test', 'IN', [0, 1])
+      ->addSelect('receive_date', 'contribution_status_id:name', 'total_amount', 'trxn_id', 'contribution_recur_id', 'invoice_id', 'invoice_number', 'financial_trxn.pan_truncation', 'financial_trxn.card_type_id:name')
+      ->execute()->single();
     $this->assertEquals($this->crID, $contrib['contribution_recur_id']);
     $this->assertEquals('Completed', $contrib['contribution_status_id:name']);
     $this->assertEquals(date('Y-m-d 00:00:00'), $contrib['receive_date']);
     $this->assertEquals(1.23, $contrib['total_amount']);
     // Our Invoice ID is Adyen's merchantReference
     $this->assertEquals("CiviCRM-cn{$contrib['id']}-cr{$this->crID}", $contrib['invoice_id']);
-    // Adyen's pspReference is saved as our trxn_id
-    $this->assertEquals('DummyPspRef1', $contrib['trxn_id']); // from the payment
+    // Adyen's pspReference from the payment is saved as our trxn_id
+    $this->assertEquals('DummyPspRef1', $contrib['trxn_id']);
     $this->assertEquals('1234', $contrib['financial_trxn.pan_truncation']);
     $this->assertEquals('Visa', $contrib['financial_trxn.card_type_id:name']);
 
     // Check that the recur was updated correctly.
     $recur = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
-    ->addWhere('id', '=', $this->crID)
-    ->execute()->single();
+      ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
     $this->assertEquals([
       'id' => $this->crID,
       'contribution_status_id:name' => 'In Progress',
@@ -426,7 +327,7 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
     $this->mockAdyenCheckoutPayments([
       'resultCode' => 'Refused',
       'pspReference' => NULL,
-      'refusalReasonCode' => 2
+      'refusalReasonCode' => 2,
     ]);
 
     // Call SUT
@@ -437,9 +338,9 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
 
     // Check that the recur was updated correctly.
     $recur = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
-    ->addWhere('id', '=', $this->crID)
-    ->execute()->single();
+      ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
     $this->assertEquals([
       'id' => $this->crID,
       'contribution_status_id:name' => 'Failing',
@@ -463,10 +364,10 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
 
     // Adjust the fixture to show one failure, retry due.
     $recur = \Civi\Api4\ContributionRecur::update(FALSE)
-    ->addValue('failure_retry_date', date('Y-m-d 00:00:00'))
-    ->addValue('failure_count', 1)
-    ->addWhere('id', '=', $this->crID)
-    ->execute();
+      ->addValue('failure_retry_date', date('Y-m-d 00:00:00'))
+      ->addValue('failure_count', 1)
+      ->addWhere('id', '=', $this->crID)
+      ->execute();
 
     $this->mockAdyenCheckoutPayments(['resultCode' => 'Refused', 'pspReference' => NULL]);
 
@@ -478,9 +379,9 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
 
     // Check that the recur was updated correctly.
     $recur = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
-    ->addWhere('id', '=', $this->crID)
-    ->execute()->single();
+      ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
     $this->assertEquals([
       'id' => $this->crID,
       'contribution_status_id:name' => 'Failing',
@@ -503,10 +404,10 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
 
     // Adjust the fixture to show two failures, retry due.
     $recur = \Civi\Api4\ContributionRecur::update(FALSE)
-    ->addValue('failure_retry_date', date('Y-m-d 00:00:00'))
-    ->addValue('failure_count', 2)
-    ->addWhere('id', '=', $this->crID)
-    ->execute();
+      ->addValue('failure_retry_date', date('Y-m-d 00:00:00'))
+      ->addValue('failure_count', 2)
+      ->addWhere('id', '=', $this->crID)
+      ->execute();
 
     $this->mockAdyenCheckoutPayments(['resultCode' => 'Refused', 'pspReference' => NULL]);
 
@@ -518,9 +419,9 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
 
     // Check that the recur was updated correctly.
     $recur = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
-    ->addWhere('id', '=', $this->crID)
-    ->execute()->single();
+      ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
     $this->assertEquals([
       'id' => $this->crID,
       'contribution_status_id:name' => 'In Progress',
@@ -541,17 +442,8 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
   public function testPaymentDueButFailsFailed():void {
 
     // Adjust the config to not allow retries, and immediately fail the CR.
-    $jsonConfig = json_decode($this->testModePaymentProcessorConfig['signature'], TRUE);
-    $jsonConfig['retryPolicy'] = ['fail'];
-    $this->testModePaymentProcessorConfig = \Civi\Api4\PaymentProcessor::update(FALSE)
-    ->setReload(TRUE)
-    ->addWhere('id', '=',$this->testModePaymentProcessorObject->getID())
-    ->addValue('signature', json_encode($jsonConfig, JSON_PRETTY_PRINT))
-    ->execute()->single();
-    \Civi\Payment\System::singleton()->flushProcessors();
-    $this->testModePaymentProcessorObject = \Civi\Payment\System::singleton()->getByProcessor($this->testModePaymentProcessorConfig);
+    $this->setProcessorConfig($this->testProcessor['id'], ['retryPolicy' => ['fail']]);
 
-    // Mock the checkouts API
     $this->mockAdyenCheckoutPayments(['resultCode' => 'Refused', 'pspReference' => NULL]);
 
     // Call SUT
@@ -562,9 +454,9 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
 
     // Check that the recur was updated correctly.
     $recur = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('contribution_status_id:name', 'failure_retry_date', 'failure_count', 'cancel_date')
-    ->addWhere('id', '=', $this->crID)
-    ->execute()->single();
+      ->addSelect('contribution_status_id:name', 'failure_retry_date', 'failure_count', 'cancel_date')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
     $this->assertLessThanOrEqual(2, time() - strtotime($recur['cancel_date']), "Cancel date should have been set to now (allowing 2s)");
     unset($recur['cancel_date']);
 
@@ -580,27 +472,23 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
     $this->assertEquals(['newPending' => [], 'contributionsProcessed' => []], $result);
   }
 
-  /**
-   * "PaymentDetail not found" (803) is a failed contribution for PayPal and
-   * a hard failure for anything else.
-   *
-   * @dataProvider dataForPaymentDetailNotFound
-   */
-  public function testPaymentDetailNotFound(string $paymentInstrument, string $errorCode, bool $expectFailedContribution): void {
-    \Civi\Api4\OptionValue::create(FALSE)
-      ->addValue('option_group_id:name', 'payment_instrument')
-      ->addValue('name', 'PayPal')
-      ->addValue('label', 'PayPal')
-      ->execute();
-    ContributionRecur::update(FALSE)
-      ->addValue('payment_instrument_id:name', $paymentInstrument)
-      ->addWhere('id', '=', $this->crID)
-      ->execute();
-    $this->mockAdyenCheckoutPayments(new \Adyen\AdyenException('PaymentDetail not found', 422, NULL, 422, 'validation', NULL, $errorCode));
+  public static function dataPaymentDetailNotFound(): array {
+    return [
+      'PaymentDetail not found' => ['803'],
+      'No active payment details found for shopper reference' => ['803_3'],
+    ];
+  }
 
-    if (!$expectFailedContribution) {
-      $this->expectException(\Adyen\AdyenException::class);
-    }
+  /**
+   * "PaymentDetail not found" for PayPal means the donor revoked the token:
+   * the contribution fails like a refused payment.
+   *
+   * @dataProvider dataPaymentDetailNotFound
+   */
+  public function testPayPalPaymentDetailNotFound(string $errorCode): void {
+    $this->setPaymentInstrument('PayPal');
+    $this->mockAdyenCheckoutPayments($this->adyenException($errorCode));
+
     $result = ContributionRecur::processAdyen(FALSE)->execute()->getArrayCopy();
 
     $this->assertFailedContribution($result, 'AD50');
@@ -612,45 +500,391 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
     $this->assertEquals(1, $recur['failure_count']);
   }
 
-  public function dataForPaymentDetailNotFound(): array {
+  public static function dataAdyenErrors(): array {
     return [
-      'PayPal token revoked' => ['PayPal', '803', TRUE],
-      'Credit Card token not found' => ['Credit Card', '803', FALSE],
-      'Other PayPal API error' => ['PayPal', '905', FALSE],
+      'Credit Card token not found' => ['Credit Card', '803'],
+      'Other PayPal API error' => ['PayPal', '905'],
     ];
+  }
+
+  /**
+   * Other API errors stop the run and leave the contribution pending.
+   *
+   * @dataProvider dataAdyenErrors
+   */
+  public function testAdyenErrors(string $paymentInstrument, string $errorCode): void {
+    $this->setPaymentInstrument($paymentInstrument);
+    $this->mockAdyenCheckoutPayments($this->adyenException($errorCode));
+
+    $exception = NULL;
+    try {
+      ContributionRecur::processAdyen(FALSE)->execute();
+    }
+    catch (\Adyen\AdyenException $e) {
+      $exception = $e;
+    }
+
+    $this->assertNotNull($exception);
+    $contribution = Contribution::get(FALSE)
+      ->addSelect('contribution_status_id:name')
+      ->addWhere('contribution_recur_id', '=', $this->crID)
+      ->addWhere('id', '!=', $this->cn1ID)
+      ->addWhere('is_test', '=', TRUE)
+      ->execute()->single();
+    $this->assertEquals('Pending', $contribution['contribution_status_id:name']);
+    $recur = ContributionRecur::get(FALSE)
+      ->addSelect('contribution_status_id:name', 'failure_count')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
+    $this->assertEquals(['In Progress', 0], [$recur['contribution_status_id:name'], $recur['failure_count']]);
+  }
+
+  /**
+   * Sets the recur's payment instrument, after adding PayPal as an instrument.
+   */
+  private function setPaymentInstrument(string $name): void {
+    \Civi\Api4\OptionValue::create(FALSE)
+      ->addValue('option_group_id:name', 'payment_instrument')
+      ->addValue('name', 'PayPal')
+      ->addValue('label', 'PayPal')
+      ->execute();
+    ContributionRecur::update(FALSE)
+      ->addValue('payment_instrument_id:name', $name)
+      ->addWhere('id', '=', $this->crID)
+      ->execute();
+  }
+
+  private function adyenException(string $errorCode): \Adyen\AdyenException {
+    return new \Adyen\AdyenException('PaymentDetail not found', 422, NULL, 422, 'validation', NULL, $errorCode);
   }
 
   /**
    * 19.99 * 100 is 1998.9999999999998 in floating point.
    */
   public function testAttemptPaymentRoundsAmount(): void {
-    $this->testModePaymentProcessorObject->mocks = [
-      \Adyen\Service\Checkout::class => function() {
-        $m = $this->createMock(\Adyen\Service\Checkout::class);
-        $m->expects($this->once())
-          ->method('payments')
-          ->with($this->callback(fn($params) => $params['amount']['value'] === 1999))
-          ->willReturn(['resultCode' => 'Authorised']);
-        return $m;
-      },
-    ];
-    $this->testModePaymentProcessorObject->attemptPayment([
+    $adyen = $this->fakeAdyenApi()->addResponse(['resultCode' => 'Authorised']);
+    $this->getAdyenProcessor()->attemptPayment([
       'id' => $this->cn1ID,
       'contribution_recur_id' => $this->crID,
       'total_amount' => 19.99,
       'currency' => 'EUR',
       'invoice_id' => 'test',
     ]);
+    $this->assertSame(1999, $adyen->requests[0]['body']['amount']['value']);
+  }
+
+  /**
+   * Listeners get the recur's schedule and can change the next date.
+   */
+  public function testNextScheduledDateEvent(): void {
+    ContributionRecur::update(FALSE)
+      ->addWhere('id', '=', $this->crID)
+      ->addValue('cycle_day', 7)
+      ->execute();
+    $this->overrideNextSchedDate = NULL;
+    $this->mockAdyenCheckoutPayments([]);
+
+    ContributionRecur::processAdyen(FALSE)->execute();
+
+    $today = date('Y-m-d 00:00:00');
+    $event = $this->nextSchedDateEvent;
+    $this->assertNotNull($event);
+    $this->assertEquals([
+      $today,
+      date('Y-m-d H:i:s', strtotime("$today + 1 month")),
+      1,
+      'month',
+      7,
+      $this->crID,
+    ], [
+      $event->originalDate,
+      $event->newDate,
+      $event->frequency_interval,
+      $event->frequency_unit,
+      $event->cycle_day,
+      $event->contribution_recur_id,
+    ]);
+  }
+
+  public static function dataPaymentRequest(): array {
+    return [
+      'test mode' => [TRUE, 'https://checkout-test.adyen.com/v71/payments', 'test_api_key', self::TEST_MERCHANT_ACCOUNT],
+      'live mode' => [FALSE, 'https://1797a841fbb37ca7-AdyenDemo-checkout-live.adyenpayments.com/checkout/v71/payments', 'live_api_key', self::LIVE_MERCHANT_ACCOUNT],
+    ];
+  }
+
+  /**
+   * The payment request sent to Adyen for a due recur.
+   *
+   * @dataProvider dataPaymentRequest
+   */
+  public function testPaymentRequest(bool $isTest, string $url, string $apiKey, string $merchantAccount): void {
+    $processorId = $isTest ? $this->testProcessor['id'] : $this->liveProcessor['id'];
+    ContributionRecur::update(FALSE)
+      ->addWhere('id', '=', $this->crID)
+      ->addValue('payment_processor_id', $processorId)
+      ->addValue('is_test', $isTest)
+      ->execute();
+    $adyen = $this->fakeAdyenApi($processorId)->addResponse(['resultCode' => 'Authorised', 'pspReference' => 'PSPREF']);
+
+    $result = ContributionRecur::processAdyen(FALSE)->execute();
+
+    $cnID = $result['newPending'][$this->crID];
+    $this->assertEquals([TRUE], array_values($result['contributionsProcessed']));
+    $this->assertCount(1, $adyen->requests);
+    $request = $adyen->requests[0];
+    $this->assertEquals([
+      'method' => 'post',
+      'url' => $url,
+      'body' => [
+        'amount' => ['currency' => 'EUR', 'value' => 123],
+        'reference' => "CiviCRM-cn{$cnID}-cr{$this->crID}",
+        'paymentMethod' => ['storedPaymentMethodId' => '1234567890'],
+        'shopperInteraction' => 'ContAuth',
+        'recurringProcessingModel' => 'Subscription',
+        'merchantAccount' => $merchantAccount,
+        'shopperReference' => 'TEST_SHOPPER_REF',
+      ],
+      'apiKey' => $apiKey,
+      'options' => ['idempotencyKey' => "CiviCRM-cn{$cnID}-cr{$this->crID}"],
+    ], $request);
+  }
+
+  /**
+   * After a timeout the outcome is unknown: the run stops and the
+   * contribution stays pending. The next run sends the same idempotency key,
+   * so Adyen returns the original result instead of charging again.
+   */
+  public function testRetryAfterTimeout(): void {
+    $adyen = $this->fakeAdyenApi()
+      ->addResponse(new \Adyen\ConnectionException('Could not connect to Adyen'))
+      ->addResponse(['resultCode' => 'Authorised', 'pspReference' => 'PSPREF']);
+
+    $exception = NULL;
+    try {
+      ContributionRecur::processAdyen(FALSE)->execute();
+    }
+    catch (\Adyen\ConnectionException $e) {
+      $exception = $e;
+    }
+    $this->assertNotNull($exception);
+    $pending = Contribution::get(FALSE)
+      ->addSelect('contribution_status_id:name', 'invoice_id')
+      ->addWhere('contribution_recur_id', '=', $this->crID)
+      ->addWhere('id', '!=', $this->cn1ID)
+      ->addWhere('is_test', '=', TRUE)
+      ->execute()->single();
+    $this->assertEquals('Pending', $pending['contribution_status_id:name']);
+
+    $result = ContributionRecur::processAdyen(FALSE)->execute();
+
+    $this->assertEquals([$pending['id'] => TRUE], $result['contributionsProcessed']);
+    $this->assertCount(2, $adyen->requests);
+    $this->assertEquals(['idempotencyKey' => $pending['invoice_id']], $adyen->requests[0]['options']);
+    $this->assertEquals($adyen->requests[0], $adyen->requests[1]);
+  }
+
+  public static function dataTemplateContribution(): array {
+    return [
+      'no contribution yet' => ['none'],
+      'last contribution failed' => ['Failed'],
+    ];
+  }
+
+  /**
+   * Without a usable contribution to copy, a template contribution is created
+   * from the recur.
+   *
+   * @dataProvider dataTemplateContribution
+   */
+  public function testCreatesTemplateContribution(string $lastContribution): void {
+    $campaignId = \Civi\Api4\Campaign::create(FALSE)->addValue('title', 'Campaign')->execute()->single()['id'];
+    ContributionRecur::update(FALSE)
+      ->addWhere('id', '=', $this->crID)
+      ->addValue('payment_processor_id', $this->liveProcessor['id'])
+      ->addValue('is_test', FALSE)
+      ->addValue('campaign_id', $campaignId)
+      ->addValue('amount', 5.5)
+      ->execute();
+    Contribution::delete(FALSE)->addWhere('id', '=', $this->cn1ID)->execute();
+    if ($lastContribution !== 'none') {
+      Contribution::create(FALSE)
+        ->setValues([
+          'contact_id' => $this->contactID,
+          'contribution_recur_id' => $this->crID,
+          'financial_type_id:name' => 'Donation',
+          'total_amount' => 1.23,
+          'contribution_status_id:name' => $lastContribution,
+          'receive_date' => date('Y-m-d', strtotime('yesterday')),
+        ])
+        ->execute();
+      ContributionRecur::update(FALSE)
+        ->addWhere('id', '=', $this->crID)
+        ->addValue('contribution_status_id:name', 'In Progress')
+        ->addValue('next_sched_contribution_date', 'today')
+        ->execute();
+    }
+    $this->fakeAdyenApi($this->liveProcessor['id'])->addResponse(['resultCode' => 'Authorised', 'pspReference' => 'PSPREF']);
+
+    $result = ContributionRecur::processAdyen(FALSE)->execute();
+
+    $template = Contribution::get(FALSE)
+      ->addSelect('contact_id', 'financial_type_id:name', 'payment_instrument_id:name', 'total_amount', 'currency', 'campaign_id', 'contribution_status_id:name')
+      ->addWhere('contribution_recur_id', '=', $this->crID)
+      ->addWhere('is_template', '=', TRUE)
+      ->addWhere('is_test', 'IN', [0, 1])
+      ->execute()->single();
+    unset($template['id']);
+    $this->assertEquals([
+      'contact_id' => $this->contactID,
+      'financial_type_id:name' => 'Donation',
+      'payment_instrument_id:name' => 'Credit Card',
+      'total_amount' => 5.5,
+      'currency' => 'EUR',
+      'campaign_id' => $campaignId,
+      'contribution_status_id:name' => 'Template',
+    ], $template);
+    $contribution = Contribution::get(FALSE)
+      ->addSelect('total_amount', 'contribution_status_id:name', 'campaign_id')
+      ->addWhere('id', '=', $result['newPending'][$this->crID])
+      ->addWhere('is_test', 'IN', [0, 1])
+      ->execute()->single();
+    $this->assertEquals([5.5, 'Completed', $campaignId], [$contribution['total_amount'], $contribution['contribution_status_id:name'], $contribution['campaign_id']]);
+  }
+
+  /**
+   * invoicePrefix and failedContributionStatus from the processor's config.
+   */
+  public function testInvoicePrefixAndFailedContributionStatus(): void {
+    $this->setProcessorConfig($this->testProcessor['id'], ['invoicePrefix' => 'GP', 'failedContributionStatus' => 'Cancelled']);
+    $this->mockAdyenCheckoutPayments(['resultCode' => 'Refused', 'pspReference' => NULL, 'refusalReasonCode' => 12]);
+
+    $result = ContributionRecur::processAdyen(FALSE)->execute();
+
+    $contribution = Contribution::get(FALSE)
+      ->addSelect('invoice_id', 'contribution_status_id:name', 'cancel_reason')
+      ->addWhere('id', '=', $result['newPending'][$this->crID])
+      ->addWhere('is_test', 'IN', [0, 1])
+      ->execute()->single();
+    $this->assertEquals("GP-cn{$contribution['id']}-cr{$this->crID}", $contribution['invoice_id']);
+    $this->assertEquals('Cancelled', $contribution['contribution_status_id:name']);
+    $this->assertEquals('AD12', $contribution['cancel_reason']);
+  }
+
+  public static function dataCardDetails(): array {
+    return [
+      'Mastercard' => [['paymentMethod' => 'mc', 'cardSummary' => '4444'], '4444', 'MasterCard'],
+      'IBAN' => [['paymentMethod' => 'sepadirectdebit', 'iban' => 'AT611904300234573201'], '3201', NULL],
+      'none' => [[], NULL, NULL],
+    ];
+  }
+
+  /**
+   * Card type and the last digits of the card or IBAN go on the payment.
+   *
+   * @dataProvider dataCardDetails
+   */
+  public function testCardDetails(array $additionalData, ?string $panTruncation, ?string $cardType): void {
+    $this->mockAdyenCheckoutPayments(['additionalData' => $additionalData]);
+
+    $result = ContributionRecur::processAdyen(FALSE)->execute();
+
+    $trxn = \Civi\Api4\FinancialTrxn::get(FALSE)
+      ->addSelect('pan_truncation', 'card_type_id:name', 'payment_instrument_id:name', 'payment_processor_id', 'trxn_id')
+      ->addJoin('EntityFinancialTrxn AS eft', 'INNER', ['eft.financial_trxn_id', '=', 'id'], ['eft.entity_table', '=', "'civicrm_contribution'"])
+      ->addWhere('eft.entity_id', '=', $result['newPending'][$this->crID])
+      ->addWhere('is_payment', '=', TRUE)
+      ->execute()->single();
+    $this->assertEquals($panTruncation, $trxn['pan_truncation']);
+    $this->assertEquals($cardType, $trxn['card_type_id:name']);
+    $this->assertEquals('Credit Card', $trxn['payment_instrument_id:name']);
+    $this->assertEquals($this->testProcessor['id'], $trxn['payment_processor_id']);
+    $this->assertEquals('DummyPspRef1', $trxn['trxn_id']);
+  }
+
+  public static function dataSkippedRecurs(): array {
+    return [
+      'inactive processor' => ['inactive processor', FALSE],
+      'deleted contact' => ['deleted contact', TRUE],
+      'cancelled recur' => ['cancelled recur', FALSE],
+      'other processor' => ['other processor', FALSE],
+    ];
+  }
+
+  /**
+   * Which due recurs get a pending contribution, and which pending
+   * contributions are charged.
+   *
+   * @dataProvider dataSkippedRecurs
+   */
+  public function testSkippedRecurs(string $case, bool $createsPending): void {
+    switch ($case) {
+      case 'inactive processor':
+        \Civi\Api4\PaymentProcessor::update(FALSE)
+          ->addWhere('id', '=', $this->testProcessor['id'])
+          ->addValue('is_active', FALSE)
+          ->execute();
+        break;
+
+      case 'deleted contact':
+        Contact::delete(FALSE)->addWhere('id', '=', $this->contactID)->execute();
+        break;
+
+      case 'cancelled recur':
+        ContributionRecur::update(FALSE)
+          ->addWhere('id', '=', $this->crID)
+          ->addValue('contribution_status_id:name', 'Cancelled')
+          ->execute();
+        break;
+
+      case 'other processor':
+        $dummy = \Civi\Api4\PaymentProcessor::create(FALSE)
+          ->setValues([
+            'payment_processor_type_id:name' => 'Dummy',
+            'name' => 'Dummy',
+            'class_name' => 'Payment_Dummy',
+            'billing_mode' => 1,
+            'is_test' => TRUE,
+            'domain_id' => 1,
+          ])
+          ->execute()->single();
+        ContributionRecur::update(FALSE)
+          ->addWhere('id', '=', $this->crID)
+          ->addValue('payment_processor_id', $dummy['id'])
+          ->execute();
+        break;
+    }
+    // No Adyen request is expected: the fake fails on any request.
+    $this->fakeAdyenApi();
+
+    $result = ContributionRecur::processAdyen(FALSE)->execute();
+
+    $this->assertEquals([], $result['contributionsProcessed']);
+    $this->assertEquals($createsPending, isset($result['newPending'][$this->crID]));
+  }
+
+  /**
+   * A recur without payment token stops the whole run.
+   */
+  public function testRecurWithoutPaymentToken(): void {
+    ContributionRecur::update(FALSE)
+      ->addWhere('id', '=', $this->crID)
+      ->addValue('payment_token_id', NULL)
+      ->execute();
+    $this->fakeAdyenApi();
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessage('[adyen] Cannot process contribution with ID');
+    ContributionRecur::processAdyen(FALSE)->execute();
   }
 
   protected function assertFailedContribution(array $result, $cancelReason = NULL) {
     $this->assertArrayHasKey('newPending', $result);
     $this->assertArrayHasKey($this->crID, $result['newPending'], "Expect that there is a new contribution created for the CR but none was.");
     $contrib = Contribution::get(FALSE)
-    ->addWhere('id', '=', $result['newPending'][$this->crID])
-    ->addWhere('is_test', 'IN', [0, 1])
-    ->addSelect('receive_date', 'contribution_status_id:name', 'total_amount', 'trxn_id', 'contribution_recur_id', 'invoice_id', 'invoice_number', 'cancel_reason', 'cancel_date')
-    ->execute()->single();
+      ->addWhere('id', '=', $result['newPending'][$this->crID])
+      ->addWhere('is_test', 'IN', [0, 1])
+      ->addSelect('receive_date', 'contribution_status_id:name', 'total_amount', 'trxn_id', 'contribution_recur_id', 'invoice_id', 'invoice_number', 'cancel_reason', 'cancel_date')
+      ->execute()->single();
     $this->assertEquals($this->crID, $contrib['contribution_recur_id']);
     $this->assertEquals('Failed', $contrib['contribution_status_id:name']);
     $this->assertEquals(date('Y-m-d 00:00:00'), $contrib['receive_date']);
@@ -667,34 +901,21 @@ class ProcessAdyenTest extends \PHPUnit\Framework\TestCase implements HeadlessIn
   }
 
   /**
-   * @param array|\Throwable $result payments() response overrides, or an exception to throw
+   * @param array|\Throwable $result
+   *   Overrides for the response to the payment request, or an exception to throw
    */
-  protected function mockAdyenCheckoutPayments($result) {
-    $mockConfig = $this->createMock(\Adyen\Config::class);
-    $map = [
-      ['environment', \Adyen\Environment::TEST],
-      ['endpointCheckout', 'https://mock-endpoint.localhost'],
-    ];
-    $mockConfig->method('get')->willReturnMap($map);
-    $mock = $this->createMock(\Adyen\Client::class);
-    $mock->method('getConfig')->willReturn($mockConfig);
-    $this->testModePaymentProcessorObject->setMockAdyenClient($mock);
+  protected function mockAdyenCheckoutPayments($result): FakeAdyenHttpClient {
+    if (!$result instanceof \Throwable) {
+      $result += [
+        'resultCode' => 'Authorised',
+        'pspReference' => 'DummyPspRef1',
+      ];
+    }
+    return $this->fakeAdyenApi()->addResponse($result);
+  }
 
-    $this->testModePaymentProcessorObject->mocks = [
-      \Adyen\Service\Checkout::class => function($constructorArgs) use ($result) {
-        $m = $this->createMock(\Adyen\Service\Checkout::class);
-        if ($result instanceof \Throwable) {
-          $m->method('payments')->willThrowException($result);
-          return $m;
-        }
-        $m->method('payments')
-          ->willReturn($result + [
-            'resultCode' => 'Authorised',
-            'pspReference' => 'DummyPspRef1',
-          ]);
-        return $m;
-      }
-    ];
+  private function getAdyenProcessor(): \CRM_Core_Payment_Adyen {
+    return \Civi\Payment\System::singleton()->getById($this->testProcessor['id']);
   }
 
 }

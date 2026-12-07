@@ -10,8 +10,6 @@
  */
 
 use CRM_Adyen_ExtensionUtil as E;
-use Civi\Payment\PropertyBag;
-use Civi\Api4\PaymentprocessorWebhook;
 use Civi\Payment\Exception\PaymentProcessorException;
 
 /**
@@ -19,26 +17,10 @@ use Civi\Payment\Exception\PaymentProcessorException;
  */
 class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
 
-  use CRM_Core_Payment_MJWTrait;
-
-  /**
-   * How many failures before we fail the ContributionRecur?
-   */
-  public const MAX_FAILURES = 3;
-
   /**
    * @var \Adyen\Client
    */
   public $client;
-
-  /**
-   * @var string
-   */
-  private $paymentReference;
-
-  /**
-   */
-  public $mocks = [];
 
   /**
    * Constructor
@@ -50,21 +32,10 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
   public function __construct($mode, $paymentProcessor) {
     $this->_paymentProcessor = $paymentProcessor;
 
-    if (defined('ADYEN_PHPUNIT_TEST') && isset($GLOBALS['mockAdyenClient'])) {
-      // When under test, prefer the mock.
-      $this->client = $GLOBALS['mockAdyenClient'];
-    }
-    else {
-      // Normally we create a new adyen client.
-      // You can configure only one of live/test so don't initialize AdyenClient if keys are blank
-      //
-      // @todo artfulrobot: So is the assumption that we don't have details
-      // (password) in place for both live and test? WHY can you only configure
-      // one of live/test?
-      if (!empty($this->getXApiKey())) {
-        $this->client = new \Adyen\Client();
-        $this->setAPIParams();
-      }
+    // You can configure only one of live/test so don't initialize AdyenClient if keys are blank
+    if (!empty($this->getXApiKey())) {
+      $this->client = new \Adyen\Client();
+      $this->setAPIParams();
     }
   }
 
@@ -88,10 +59,6 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
     return trim($this->_paymentProcessor['user_name'] ?? '');
   }
 
-  public function getClientKey() {
-    return $this->getExtraConfig()['clientKey'] ?? '';
-  }
-
   /**
    * @return array
    */
@@ -103,12 +70,12 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
    * @return array
    */
   public function getRetryPolicy(): array {
-    $policy =  $this->getExtraConfig()['retryPolicy'] ?? ['skip'];
+    $policy = $this->getExtraConfig()['retryPolicy'] ?? ['skip'];
     return $policy;
   }
 
   public function getExtraConfig() {
-    $parsed = json_decode($this->_paymentProcessor['signature'] ?? NULL, TRUE);
+    $parsed = json_decode($this->_paymentProcessor['signature'] ?? '', TRUE);
     return $parsed ?? [];
   }
 
@@ -118,7 +85,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
   public function setAPIParams() {
     $this->client->setXApiKey($this->getXApiKey());
     $this->client->setApplicationName('CiviCRM Application');
-    if ($this->getIsTestMode()) {
+    if (!empty($this->_paymentProcessor['is_test'])) {
       $this->client->setEnvironment(\Adyen\Environment::TEST);
     }
     else {
@@ -138,10 +105,10 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
   public function attemptPayment(array $contribution): array {
     // Load the storedPaymentMethodId from the payment token for this recur.
     $recurAndToken = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('processor_id', 'payment_token.token', 'payment_token.expiry_date')
-    ->addJoin('PaymentToken AS payment_token', 'INNER', ['payment_token_id', '=', 'payment_token.id'])
-    ->addWhere('id', '=', (int) ($contribution['contribution_recur_id'] ?? 0))
-    ->execute()->first();
+      ->addSelect('processor_id', 'payment_token.token', 'payment_token.expiry_date')
+      ->addJoin('PaymentToken AS payment_token', 'INNER', ['payment_token_id', '=', 'payment_token.id'])
+      ->addWhere('id', '=', (int) ($contribution['contribution_recur_id'] ?? 0))
+      ->execute()->first();
 
     if (empty($recurAndToken['processor_id'])) {
       throw new \InvalidArgumentException("[adyen] Cannot process contribution with ID $contribution[id] because there was no processor_id (shopperReference) on the ContributionRecur (ID $contribution[contribution_recur_id]).");
@@ -154,7 +121,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
       Civi::log()->notice("[adyen] attemptPayment is about to submit a payment request against the payment token for ContributionRecur id {$contribution['contribution_recur_id']} (Contribution ID {$contribution['id']}) expired at {$recurAndToken['payment_token.expiry_date']}. This might still succeed due to Adyen’s 'Account updater' feature.");
     }
 
-    $service = $this->adyenFactory(\Adyen\Service\Checkout::class, $this->client);
+    $service = new \Adyen\Service\Checkout\PaymentsApi($this->client);
     $params = [
       'amount'        => [
         'currency' => $contribution['currency'],
@@ -175,11 +142,12 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
       'recurringProcessingModel' => 'Subscription',
       'merchantAccount'          => $this->getMerchantAccount(),
       'shopperReference'         => $recurAndToken['processor_id'],
-      // The following is not listed in the docs.
-      // 'clientKey'                => $this->getClientKey(),
     ];
 
-    $result = $service->payments($params);
+    // A request that timed out may still have been processed. With the same
+    // key, a retry gets the original result instead of charging again.
+    $requestOptions = ['idempotencyKey' => $contribution['invoice_id']];
+    $result = $service->payments(new \Adyen\Model\Checkout\PaymentRequest($params), $requestOptions)->toArray();
     if (in_array($result['resultCode'] ?? '', ['Received', 'Authorised'])) {
       // Looks good. The caller should store pspReference as a trxn id.
       $result['success'] = TRUE;
@@ -199,43 +167,20 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
    * @throws \Adyen\AdyenException
    */
   public function getStoredPaymentMethod(string $shopperReference) {
-    $checkout = new \Adyen\Service\Checkout($this->client);
-    return $checkout->paymentMethods([
+    $checkout = new \Adyen\Service\Checkout\PaymentsApi($this->client);
+    return $checkout->paymentMethods(new \Adyen\Model\Checkout\PaymentMethodsRequest([
       'merchantAccount' => $this->getMerchantAccount(),
       'shopperReference' => $shopperReference,
-    ]);
-  }
-
-
-  /**
-   * Allow mocking services in tests.
-   */
-  public function adyenFactory($className, ...$constructorArgs) {
-    if (isset($this->mocks[$className])) {
-      $callable = $this->mocks[$className];
-      return $callable($constructorArgs);
-    }
-    else {
-      return new $className(...$constructorArgs);
-    }
+    ]))->toArray();
   }
 
   /**
-   * This function checks to see if we have the right config values.
+   * The configuration isn't validated.
    *
-   * @todo artfulrobot: the code in this function will ALWAYS return NULL
-   *
-   * @return null|string
-   *   The error message if any.
+   * @return null
    */
   public function checkConfig() {
-    // $error = [];
-    // if (!empty($error)) {
-    //   return implode('<p>', $error);
-    // }
-    // else {
-    //   return NULL;
-    // }
+    return NULL;
   }
 
   /**
@@ -257,15 +202,16 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
   }
 
   /**
-   * We can use the adyen processor on the backend
+   * Payments can't be taken through CiviCRM forms.
+   *
    * @return bool
    */
   public function supportsBackOffice() {
-    return TRUE;
+    return FALSE;
   }
 
   /**
-   * We can edit adyen recurring contributions
+   * Recurring contributions can't be edited through the processor.
    * @return bool
    */
   public function supportsEditRecurringContribution() {
@@ -365,194 +311,26 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
    * @param int $billingLocationID
    *
    * @return array
-   *    Array of metadata for address fields.
+   *   Array of metadata for address fields.
    */
   public function getBillingAddressFieldsMetadata($billingLocationID = NULL) {
     return [];
   }
 
-  public function getPaymentReference() {
-    if (!isset($this->paymentReference)) {
-      $this->paymentReference = CRM_Utils_Request::retrieve('adyenPaymentReference', 'String') ?? md5(uniqid(rand(), TRUE));
-    }
-    return $this->paymentReference;
-  }
-
-  public function createAPISession(\CRM_Core_Form $form) {
-    // @fixme lots of params!
-    $service = new \Adyen\Service\Checkout($this->client);
-    $params = [
-      'amount' => [
-        'currency' => "EUR",
-        'value' => 1000
-      ],
-      'countryCode' => 'NL',
-      'merchantAccount' => 'GreenpeaceCEE',
-      'reference' => $this->getPaymentReference(),
-      'returnUrl' => $this->getReturnSuccessUrl('qfKey'),
-    ];
-    $result = $service->sessions($params);
-    return $result;
-  }
-
   /**
-   * Set default values when loading the (payment) form
+   * Payments can't be taken through CiviCRM forms. Without this, core would
+   * record them as completed without charging anything.
    *
-   * @param \CRM_Core_Form $form
-   */
-  public function buildForm(&$form) {
-    // Don't use \Civi::resources()->addScriptFile etc as they often don't work on AJAX loaded forms (eg. participant backend registration)
-
-    $session = $this->createAPISession($form);
-
-    $jsVars = [
-      'id' => $this->getID(),
-      'currency' => $this->getDefaultCurrencyForForm($form),
-      'billingAddressID' => CRM_Core_BAO_LocationType::getBilling(),
-      'paymentProcessorTypeID' => $this->_paymentProcessor['payment_processor_type_id'],
-      'csrfToken' => class_exists('\Civi\Firewall\Firewall') ? \Civi\Firewall\Firewall::getCSRFToken() : NULL,
-      'session' => [
-        'id' => $session['id'],
-        'sessionData' => $session['sessionData'],
-      ],
-      'env' => $this->_paymentProcessor['is_test'] ? 'test' : 'live',
-      'clientKey' => $this->getClientKey(),
-      'paymentReference' => $this->getPaymentReference(),
-    ];
-
-    $endpoint = $this->getIsTestMode() ? 'test' : 'live';
-
-    \Civi::resources()->addMarkup("
-      <script src='https://checkoutshopper-{$endpoint}.adyen.com/checkoutshopper/sdk/5.8.0/adyen.js'
-     integrity='sha384-+g4E31JlX0VehjtzsLkNbXWAC8BY8CWXtsmwyr1wVOEfYgnrn/FtuIian6JBi6Va'
-     crossorigin='anonymous'></script>
-     <link rel='stylesheet'
-     href='https://checkoutshopper-{$endpoint}.adyen.com/checkoutshopper/sdk/5.8.0/adyen.css'
-     integrity='sha384-sh96qY2G0gI/SWEA7mUoROU6e1DT3KyE36KQRTT4t5bfd/lz6WFU8AbV7GxgKIbt'
-     crossorigin='anonymous'>
-      <div id='crm-payment-js-billing-form-container' class='adyen'>
-        <div id='dropin-container'></div>
-        <div id='card-errors' role='alert' class='crm-error alert alert-danger' style='display:none'></div>
-      </div>
-      ",
-      ['region' => 'billing-block']
-    );
-
-    /**
-    // Add CSS via region (it won't load on drupal webform if added via \Civi::resources()->addStyleFile)
-    CRM_Core_Region::instance('billing-block')->add([
-      'styleUrl' => \Civi::service('asset_builder')->getUrl(
-        'elements.css',
-        [
-          'path' => \Civi::resources()->getPath(E::LONG_NAME, 'css/elements.css'),
-          'mimetype' => 'text/css',
-        ]
-      ),
-      'weight' => -1,
-    ]);
-     */
-    CRM_Core_Region::instance('billing-block')->add([
-      'scriptUrl' => \Civi::service('asset_builder')->getUrl(
-        'civicrmAdyen.js',
-        [
-          'path' => \Civi::resources()->getPath(E::LONG_NAME, 'js/civicrmAdyen.js'),
-          'mimetype' => 'application/javascript',
-        ]
-      ),
-      // Load after other scripts on form (default = 1)
-      'weight' => 100,
-    ]);
-
-    \Civi::resources()->addVars(E::SHORT_NAME, $jsVars);
-    // Assign to smarty so we can add via Card.tpl for drupal webform and other situations where jsVars don't get loaded on the form.
-    // This applies to some contribution page configurations as well.
-    $form->assign('adyenJSVars', $jsVars);
-    CRM_Core_Region::instance('billing-block')->add(
-      ['template' => 'CRM/Core/Payment/AdyenJSVars.tpl', 'weight' => -1]);
-
-    // Enable JS validation for forms so we only (submit) create a paymentIntent when the form has all fields validated.
-    $form->assign('isJsValidate', TRUE);
-  }
-
-  /**
-   * Get the amount for the Adyen API formatted in lowest (ie. cents / pennies).
-   *
-   * @param array|PropertyBag $params
-   *
-   * @return string
-   */
-  public function getAmount($params = []): string {
-    $amount = number_format((float) $params['amount'] ?? 0.0, CRM_Utils_Money::getCurrencyPrecision($this->getCurrency($params)), '.', '');
-    // Adyen amount required in cents.
-    $amount = preg_replace('/[^\d]/', '', strval($amount));
-    return $amount;
-  }
-
-  /**
-   * Default payment instrument validation.
-   *
-   * Implement the usual Luhn algorithm via a static function in the CRM_Core_Payment_Form if it's a credit card
-   * Not a static function, because I need to check for payment_type.
-   *
-   * @param array $values
-   * @param array $errors
-   */
-  public function validatePaymentInstrument($values, &$errors) {
-    // Use $_POST here and not $values - for webform fields are not set in $values, but are in $_POST
-    CRM_Core_Form::validateMandatoryFields($this->getMandatoryFields(), $_POST, $errors);
-  }
-
-  /*
-   * Sets a mock adyen client object for this object and all future created
-   * instances. This should only be called by phpunit tests.
-   *
-   * Nb. cannot change other already-existing instances.
-   */
-  public function setMockAdyenClient($client) {
-    if (!defined('ADYEN_PHPUNIT_TEST')) {
-      throw new \RuntimeException("setMockAdyenClient was called while not in a ADYEN_PHPUNIT_TEST");
-    }
-    $GLOBALS['mockAdyenClient'] = $this->client = $client;
-  }
-
-  /**
-   * Process payment
-   * Payment processors should set payment_status_id/payment_status.
-   *
-   * @param array|PropertyBag $params
-   *   Assoc array of input parameters for this transaction.
-   * @param string $component
-   *
-   * @return array
-   *   Result array
-   *
-   * @throws \CRM_Core_Exception
-   * @throws \CiviCRM_API3_Exception
    * @throws \Civi\Payment\Exception\PaymentProcessorException
    */
   public function doPayment(&$params, $component = 'contribute') {
-    /* @var \Civi\Payment\PropertyBag $propertyBag */
-    $propertyBag = \Civi\Payment\PropertyBag::cast($params);
-
-    $zeroAmountPayment = $this->processZeroAmountPayment($propertyBag);
-    if ($zeroAmountPayment) {
-      return $zeroAmountPayment;
-    }
-    $propertyBag = $this->beginDoPayment($propertyBag);
-
-    $this->setStatusPaymentPending($propertyBag);
-    $propertyBag = $this->getTokenParameter('adyenPaymentReference', $propertyBag, TRUE);
-    $this->setPaymentProcessorOrderID($propertyBag->getCustomProperty('adyenPaymentReference'));
-    // For contribution workflow we have a contributionId so we can set parameters directly.
-    // For events/membership workflow we have to return the parameters and they might get set...
-    return $this->endDoPayment($propertyBag);
+    throw new PaymentProcessorException('Adyen payments can\'t be taken through CiviCRM forms.');
   }
 
   /**
    * Process incoming payment notification (IPN).
    *
    * @throws \CRM_Core_Exception
-   * @throws \CiviCRM_API3_Exception
    */
   public function handlePaymentNotification() {
     // Set default http response to 200
@@ -567,7 +345,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
   /**
    * Called by mjwshared extension's queue processor api3 Job.process_paymentprocessor_webhooks
    *
-   * The array parameter contains a row of PaymentprocessorWebhook data, which represents a single GC event
+   * The array parameter contains a row of PaymentprocessorWebhook data, which represents a single Adyen event
    *
    * Return TRUE for success, FALSE if there's a problem
    */

@@ -1,53 +1,25 @@
 <?php
 
+namespace Civi\Adyen\Report\Processor;
+
+use Civi\Adyen\Test\AdyenTestCase;
 use Civi\Api4\AdyenNotification;
 use Civi\Api4\AdyenReportLine;
 use Civi\Api4\Contact;
 use Civi\Api4\Contribution;
-use Civi\Test\HeadlessInterface;
-use Civi\Core\HookInterface;
-use Civi\Test\TransactionalInterface;
 
 /**
  * Test processing of SettlementDetail reports
  *
  * @group headless
  */
-class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framework\TestCase implements HeadlessInterface, HookInterface, TransactionalInterface {
-  use \Civi\Test\Api3TestTrait;
+class SettlementDetailTest extends AdyenTestCase {
 
   private $contact;
   private $report;
 
-  public function setUpHeadless() {
-    return \Civi\Test::headless()
-      ->install('mjwshared')
-      ->installMe(__DIR__)
-      ->apply(TRUE);
-  }
-
   public function setUp(): void {
     parent::setUp();
-    $this->callAPISuccess('CustomGroup', 'create', [
-      'title'                       => 'Contribution Information',
-      'name'                        => 'contribution_information',
-      'extends'                     => 'Contribution',
-    ]);
-
-    $this->callAPISuccess('CustomField', 'create', [
-      'custom_group_id' => 'contribution_information',
-      'label'           => 'Cancellation Costs',
-      'name'            => 'cancellation_costs',
-      'data_type'       => 'Money',
-      'html_type'       => 'Text',
-    ]);
-    $this->callAPISuccess('CustomField', 'create', [
-      'custom_group_id' => 'contribution_information',
-      'label'           => 'Refund Amount',
-      'name'            => 'refund_amount',
-      'data_type'       => 'Money',
-      'html_type'       => 'Text',
-    ]);
     $this->report = AdyenNotification::create()
       ->addValue('event_code_id', 1)
       ->addValue('event_date', '2020-02-24')
@@ -61,10 +33,6 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
       ->addValue('last_name', 'Doe')
       ->execute()
       ->first();
-  }
-
-  public function tearDown(): void {
-    parent::tearDown();
   }
 
   private function createReportLine(int $lineNumber, array $content) {
@@ -122,7 +90,7 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
    *
    * @throws \Civi\API\Exception\UnauthorizedException
    */
-  public function testSettlement() {
+  public function testSettlement(): void {
     // Test 1: Status=Settled
     $contribution = Contribution::create()
       ->addValue('contact_id', $this->contact['id'])
@@ -132,20 +100,20 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
       ->addValue('trxn_id', 'TEST-REF-123')
       ->execute()
       ->first();
-    $reportProcessor = new Civi\Adyen\Report\Processor\SettlementDetail(
+    $reportProcessor = new SettlementDetail(
       $this->createReportLine(1, []),
       $this->report
     );
     $this->assertTrue($reportProcessor->process());
     $this->assertContributionDetailsMatch($contribution['id'], [
-      'contribution_status_id' => 1,
+      'contribution_status_id:name' => 'Completed',
       'total_amount' => 50.00,
       'net_amount' => 49.00,
       'fee_amount' => 1.00,
     ]);
 
     // Test 2: Chargeback - Status=Chargeback
-    $reportProcessor = new Civi\Adyen\Report\Processor\SettlementDetail(
+    $reportProcessor = new SettlementDetail(
       $this->createReportLine(2, [
         'Type' => 'Chargeback',
         'Gross Debit (GC)' => '50.00',
@@ -157,7 +125,7 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
     );
     $this->assertTrue($reportProcessor->process());
     $this->assertContributionDetailsMatch($contribution['id'], [
-      'contribution_status_id' => 3,
+      'contribution_status_id:name' => 'Cancelled',
       'cancel_date' => '2020-02-24 00:00:00',
       'total_amount' => 50.00,
       'net_amount' => 41.50,
@@ -166,7 +134,7 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
       'contribution_information.refund_amount' => 50.00,
     ]);
     // Test 3: Status=ChargebackReversed
-    $reportProcessor = new Civi\Adyen\Report\Processor\SettlementDetail(
+    $reportProcessor = new SettlementDetail(
       $this->createReportLine(3, [
         'Type' => 'ChargebackReversed',
       ]),
@@ -174,11 +142,77 @@ class Civi_Adyen_Report_Processor_SettlementDetailTest extends \PHPUnit\Framewor
     );
     $this->assertTrue($reportProcessor->process());
     $this->assertContributionDetailsMatch($contribution['id'], [
-      'contribution_status_id' => 1,
+      'contribution_status_id:name' => 'Completed',
       'total_amount' => 50.00,
       'net_amount' => 40.50,
       'fee_amount' => 9.50,
     ]);
+  }
+
+  public static function dataJournalTypes(): array {
+    $debit = ['Gross Debit (GC)' => '50.00', 'Gross Credit (GC)' => '', 'Commission (NC)' => '7.50'];
+    return [
+      'SecondChargeback' => ['SecondChargeback', $debit, [
+        'contribution_status_id:name' => 'Cancelled',
+        'cancel_reason' => 'CC96',
+        'cancel_date' => '2020-02-24 00:00:00',
+        'fee_amount' => 7.50,
+        'contribution_information.refund_amount' => 50.00,
+        'contribution_information.cancellation_costs' => 7.50,
+      ],
+      ],
+      'SettledReversed' => ['SettledReversed', $debit, [
+        'contribution_status_id:name' => 'Refunded',
+        'cancel_reason' => NULL,
+        'cancel_date' => '2020-02-24 00:00:00',
+        'fee_amount' => 7.50,
+        'contribution_information.refund_amount' => 50.00,
+        'contribution_information.cancellation_costs' => 7.50,
+      ],
+      ],
+      'RefundFailed' => ['RefundFailed', ['Commission (NC)' => '0.50'], [
+        'contribution_status_id:name' => 'Completed',
+        'cancel_date' => NULL,
+        'fee_amount' => 0.50,
+      ],
+      ],
+      'MerchantPayin' => ['MerchantPayin', ['Commission (NC)' => '0.50'], [
+        'contribution_status_id:name' => 'Completed',
+        'fee_amount' => 0.00,
+      ],
+      ],
+      'SettledInstallment' => ['SettledInstallment', ['Commission (NC)' => '0.50'], [
+        'contribution_status_id:name' => 'Completed',
+        'fee_amount' => 0.00,
+      ],
+      ],
+      'XASTransfer' => ['XASTransfer', ['Commission (NC)' => '0.50'], [
+        'contribution_status_id:name' => 'Completed',
+        'fee_amount' => 0.00,
+      ],
+      ],
+    ];
+  }
+
+  /**
+   * Journal types other than settlements, chargebacks and refunds.
+   *
+   * @dataProvider dataJournalTypes
+   */
+  public function testJournalTypes(string $type, array $content, array $expected): void {
+    $contribution = Contribution::create(FALSE)
+      ->addValue('contact_id', $this->contact['id'])
+      ->addValue('financial_type_id:name', 'Donation')
+      ->addValue('total_amount', 50)
+      ->addValue('contribution_status_id:name', 'Completed')
+      ->addValue('trxn_id', 'TEST-REF-123')
+      ->execute()
+      ->first();
+
+    $processor = new SettlementDetail($this->createReportLine(1, ['Type' => $type] + $content), $this->report);
+
+    $this->assertTrue($processor->process());
+    $this->assertContributionDetailsMatch($contribution['id'], $expected);
   }
 
   private function assertContributionDetailsMatch(int $contributionId, array $expected) {

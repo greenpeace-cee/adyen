@@ -56,14 +56,19 @@ class SettlementDetail {
 
   public function __construct($data) {
     $lines = explode("\n", trim($data));
-    // check that header matches expected format
-    if ($this->lineToArray($lines[0]) != $this->columnHeaders) {
-      throw new \Exception('Invalid column headers');
+    // Columns can be added and reordered in Adyen's report configuration.
+    $headers = $this->lineToArray(array_shift($lines));
+    $missing = array_diff($this->columnHeaders, $headers);
+    if ($missing) {
+      throw new \Exception('Missing columns in settlement detail report: ' . implode(', ', $missing));
     }
-    // remove header
-    unset($lines[0]);
     foreach ($lines as $line) {
-      $this->data[] = array_combine($this->columnHeaders, str_getcsv($line));
+      $row = array_combine($headers, $this->lineToArray($line));
+      $values = [];
+      foreach ($this->columnHeaders as $column) {
+        $values[$column] = $row[$column];
+      }
+      $this->data[] = $values;
     }
   }
 

@@ -1,28 +1,21 @@
 <?php
 
+namespace Civi\Adyen\Report\Parser;
+
+use Civi\Adyen\Test\AdyenTestCase;
 use Civi\Api4\AdyenNotification;
-use Civi\Adyen\Report\Parser\SettlementDetail;
 use Civi\Api4\AdyenReportLine;
-use Civi\Test\HeadlessInterface;
-use Civi\Core\HookInterface;
-use Civi\Test\TransactionalInterface;
 
 /**
  * Test parsing of SettlementDetail reports
  *
  * @group headless
  */
-class Civi_Adyen_Report_Parser_SettlementDetailTest extends \PHPUnit\Framework\TestCase implements HeadlessInterface, HookInterface, TransactionalInterface {
-  const FIXTURE_PATH = __DIR__ . '/../../../../../fixtures';
+class SettlementDetailTest extends AdyenTestCase {
+
+  const FIXTURE_PATH = __DIR__ . '/../../../../fixtures';
 
   private $report;
-
-  public function setUpHeadless() {
-    return \Civi\Test::headless()
-      ->install('mjwshared')
-      ->installMe(__DIR__)
-      ->apply();
-  }
 
   public function setUp(): void {
     parent::setUp();
@@ -36,11 +29,7 @@ class Civi_Adyen_Report_Parser_SettlementDetailTest extends \PHPUnit\Framework\T
       ->first();
   }
 
-  public function tearDown(): void {
-    parent::tearDown();
-  }
-
-  public function testParser() {
+  public function testParser(): void {
     $csv = file_get_contents(self::FIXTURE_PATH . '/settlement_detail_report_batch_89.csv');
     $settlementDetailParser = new SettlementDetail($csv);
     $settlementDetailParser->setNotificationId($this->report['id']);
@@ -59,6 +48,50 @@ class Civi_Adyen_Report_Parser_SettlementDetailTest extends \PHPUnit\Framework\T
     $this->assertEquals(3, $adyenReportLines->itemAt(1)['line_number']);
     $this->assertEquals('2020-01-21 08:11:17', $adyenReportLines->itemAt(2)['line_date']);
     $this->assertEquals(2, $adyenReportLines->itemAt(2)['line_number']);
+  }
+
+  /**
+   * Columns are matched by name: reports may have extra columns, in any
+   * order. Only the known columns are stored.
+   */
+  public function testColumnsByName(): void {
+    $csv = file_get_contents(self::FIXTURE_PATH . '/settlement_detail_report_batch_89.csv');
+    $lines = array_map(fn($line) => str_getcsv($line, ',', '"', '\\'), explode("\n", trim($csv)));
+    $reordered = [];
+    foreach ($lines as $i => $fields) {
+      $fields = array_reverse($fields);
+      $fields[] = $i === 0 ? 'Shopper Reference' : "shopper-$i";
+      $reordered[] = implode(',', $fields);
+    }
+
+    $expected = new SettlementDetail($csv);
+    $expected->setNotificationId($this->report['id']);
+    $expected->store();
+    $expectedContent = AdyenReportLine::get(FALSE)
+      ->addWhere('adyen_notification_id', '=', $this->report['id'])
+      ->addOrderBy('line_number')
+      ->execute()
+      ->column('content');
+    AdyenReportLine::delete(FALSE)->addWhere('adyen_notification_id', '=', $this->report['id'])->execute();
+
+    $parser = new SettlementDetail(implode("\n", $reordered));
+    $parser->setNotificationId($this->report['id']);
+    $parser->store();
+
+    $content = AdyenReportLine::get(FALSE)
+      ->addWhere('adyen_notification_id', '=', $this->report['id'])
+      ->addOrderBy('line_number')
+      ->execute()
+      ->column('content');
+    $this->assertCount(5, $content);
+    $this->assertSame($expectedContent, $content);
+  }
+
+  public function testMissingColumns(): void {
+    $csv = file_get_contents(self::FIXTURE_PATH . '/settlement_detail_report_batch_89.csv');
+    $csv = str_replace(['Batch Number,', 'TimeZone,'], '', strtok($csv, "\n")) . "\n";
+    $this->expectExceptionMessage('Missing columns in settlement detail report: TimeZone, Batch Number');
+    new SettlementDetail($csv);
   }
 
 }

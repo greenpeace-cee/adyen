@@ -8,4 +8,6 @@ class WebhookException extends \Exception {
     parent::__construct($message);
     // Assume message is public-safe unless another has been specified.
     $this->publicSafeMessage = $publicSafeMessage ?? $message;
-  } }
+  }
+
+}
