@@ -50,4 +50,49 @@ class SettlementDetailTest extends AdyenTestCase {
     $this->assertEquals(2, $adyenReportLines->itemAt(2)['line_number']);
   }
 
+
+  /**
+   * Columns are matched by name: reports may have extra columns, in any
+   * order. Only the known columns are stored.
+   */
+  public function testColumnsByName(): void {
+    $csv = file_get_contents(self::FIXTURE_PATH . '/settlement_detail_report_batch_89.csv');
+    $lines = array_map(fn($line) => str_getcsv($line, ',', '"', '\\'), explode("\n", trim($csv)));
+    $reordered = [];
+    foreach ($lines as $i => $fields) {
+      $fields = array_reverse($fields);
+      $fields[] = $i === 0 ? 'Shopper Reference' : "shopper-$i";
+      $reordered[] = implode(',', $fields);
+    }
+
+    $expected = new SettlementDetail($csv);
+    $expected->setNotificationId($this->report['id']);
+    $expected->store();
+    $expectedContent = AdyenReportLine::get(FALSE)
+      ->addWhere('adyen_notification_id', '=', $this->report['id'])
+      ->addOrderBy('line_number')
+      ->execute()
+      ->column('content');
+    AdyenReportLine::delete(FALSE)->addWhere('adyen_notification_id', '=', $this->report['id'])->execute();
+
+    $parser = new SettlementDetail(implode("\n", $reordered));
+    $parser->setNotificationId($this->report['id']);
+    $parser->store();
+
+    $content = AdyenReportLine::get(FALSE)
+      ->addWhere('adyen_notification_id', '=', $this->report['id'])
+      ->addOrderBy('line_number')
+      ->execute()
+      ->column('content');
+    $this->assertCount(5, $content);
+    $this->assertSame($expectedContent, $content);
+  }
+
+  public function testMissingColumns(): void {
+    $csv = file_get_contents(self::FIXTURE_PATH . '/settlement_detail_report_batch_89.csv');
+    $csv = str_replace(['Batch Number,', 'TimeZone,'], '', strtok($csv, "\n")) . "\n";
+    $this->expectExceptionMessage('Missing columns in settlement detail report: TimeZone, Batch Number');
+    new SettlementDetail($csv);
+  }
+
 }
