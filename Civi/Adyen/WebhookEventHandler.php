@@ -4,7 +4,6 @@ namespace Civi\Adyen;
 use Civi\Api4\Contact;
 use Civi\Api4\Contribution;
 use Civi\Api4\Email;
-use http\Exception\InvalidArgumentException;
 use StdClass;
 
 /**
@@ -61,7 +60,6 @@ class WebhookEventHandler {
         break;
 
       default:
-
         throw new WebhookEventIgnoredException(ts('Event ignored (normal - we do not process "%1" events)', [1 => $this->eventData['eventCode']]));
       }
     }
@@ -88,8 +86,6 @@ class WebhookEventHandler {
    * and typically,
    * Adyen.pspReference === Contribution.trxn_id
    *
-   * @param array $event
-   *
    * @return mixed
    * @throws \Exception
    */
@@ -105,8 +101,6 @@ class WebhookEventHandler {
    *
    * Adyen.merchantReference === Contribution.invoice_id
    *
-   * @param array $event
-   *
    * @return mixed
    * @throws \Exception
    */
@@ -118,8 +112,6 @@ class WebhookEventHandler {
   }
 
   /**
-   * @param array $event
-   *
    * @return float
    */
   public function getAmountFromEvent(): float {
@@ -127,8 +119,6 @@ class WebhookEventHandler {
   }
 
   /**
-   * @param array $event
-   *
    * @return string
    */
   private function getCurrencyFromEvent(): string {
@@ -313,8 +303,9 @@ class WebhookEventHandler {
   /**
    * Create a completed contribution for this authorized payment.
    *
-   * @return array for the contribution created containing
-   *    id, contribution_recur_id (null), invoice_id, trxn_id
+   * @return array
+   *   The contribution: id, contact_id, contribution_recur_id, invoice_id,
+   *   trxn_id, receive_date
    */
   public function createNewContributionFromAuthorizedPayment(): array {
 

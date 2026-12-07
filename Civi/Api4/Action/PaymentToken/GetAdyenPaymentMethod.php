@@ -1,17 +1,8 @@
 <?php
 namespace Civi\Api4\Action\PaymentToken;
 
-use Civi\Api4\ContributionRecur;
-use Civi\Api4\Contribution;
 use Civi\Api4\Generic\Result;
-use Civi\Core\Event\GenericHookEvent;
-use CRM_Core_Exception;
-use CRM_Core_Lock;
 use CRM_Core_Payment_Adyen;
-use CRM_Core_Transaction;
-use CRM_Contribute_BAO_ContributionRecur;
-use CRM_Contribute_BAO_Contribution;
-use function Civi\Api4\Action\ContributionRecur\json_encode;
 
 class GetAdyenPaymentMethod extends \Civi\Api4\Generic\AbstractAction
 {
@@ -19,8 +10,8 @@ class GetAdyenPaymentMethod extends \Civi\Api4\Generic\AbstractAction
   /**
    * Adyen Payment Processor
    *
-   * @required
    * @var int
+   * @required
    * @fkEntity PaymentProcessor
    */
   protected $paymentProcessorId;
@@ -28,8 +19,8 @@ class GetAdyenPaymentMethod extends \Civi\Api4\Generic\AbstractAction
   /**
    * Adyen shopper reference
    *
-   * @required
    * @var string
+   * @required
    */
   protected $shopperReference;
 

@@ -11,7 +11,6 @@ use CRM_Core_Lock;
 use CRM_Core_Payment_Adyen;
 use CRM_Core_Transaction;
 use CRM_Contribute_BAO_ContributionRecur;
-use CRM_Contribute_BAO_Contribution;
 
 class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
 {

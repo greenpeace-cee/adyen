@@ -45,7 +45,7 @@ class CRM_Core_Payment_AdyenIPN {
    *
    * @throws Civi\Adyen\WebhookException if signature does not match.
    *
-   * @param string $raw_payload
+   * @param string $rawPayload
    *
    * @return void
    * @throws \Adyen\AdyenException

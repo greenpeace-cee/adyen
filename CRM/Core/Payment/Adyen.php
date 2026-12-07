@@ -211,7 +211,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
   }
 
   /**
-   * We can edit adyen recurring contributions
+   * Recurring contributions can't be edited through the processor.
    * @return bool
    */
   public function supportsEditRecurringContribution() {
@@ -317,11 +317,6 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
     return [];
   }
 
-
-
-
-
-
   /**
    * Payments can't be taken through CiviCRM forms. Without this, core would
    * record them as completed without charging anything.
@@ -337,7 +332,6 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
    * Process incoming payment notification (IPN).
    *
    * @throws \CRM_Core_Exception
-   * @throws \CRM_Core_Exception
    */
   public function handlePaymentNotification() {
     // Set default http response to 200
@@ -352,7 +346,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
   /**
    * Called by mjwshared extension's queue processor api3 Job.process_paymentprocessor_webhooks
    *
-   * The array parameter contains a row of PaymentprocessorWebhook data, which represents a single GC event
+   * The array parameter contains a row of PaymentprocessorWebhook data, which represents a single Adyen event
    *
    * Return TRUE for success, FALSE if there's a problem
    */
