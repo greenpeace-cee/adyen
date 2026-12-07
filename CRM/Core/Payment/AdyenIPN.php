@@ -175,7 +175,7 @@ class CRM_Core_Payment_AdyenIPN {
       http_response_code(500);
       header('Content-Type: application/json');
       echo $body;
-      exit();
+      CRM_Utils_System::civiExit();
     }
   }
 
