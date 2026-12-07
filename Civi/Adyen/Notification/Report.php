@@ -174,16 +174,16 @@ class Report {
   }
 
   private function fetchReport() {
-    // we accept any kind of HTTPS URL, which technically makes this an SSRF
-    // Adyen doesn't really make any guarantees re: the URL, so there's not
-    // a whole lot we can do at this level other than hope our PSP isn't trying
-    // to pwn us
-    if (parse_url($this->reportUrl, PHP_URL_SCHEME) != 'https') {
-      throw new \Exception('Report URL must be HTTPS');
+    // The HMAC signature doesn't cover the URL, and the request sends the
+    // report credentials: only download from Adyen.
+    $host = strtolower((string) parse_url($this->reportUrl, PHP_URL_HOST));
+    if (parse_url($this->reportUrl, PHP_URL_SCHEME) !== 'https' || ($host !== 'adyen.com' && substr($host, -10) !== '.adyen.com')) {
+      throw new \Exception('Report URL must be an HTTPS URL on adyen.com');
     }
 
     $options = [
       'timeout'         => 60,
+      'allow_redirects' => ['protocols' => ['https']],
       'request.options' => [
         'headers' => [
           'Accept'     => 'text/csv',

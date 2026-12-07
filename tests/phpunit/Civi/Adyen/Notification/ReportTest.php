@@ -118,6 +118,32 @@ class ReportTest extends AdyenTestCase {
     Report::setHttpHandler($handler);
   }
 
+  /**
+   * Redirects to plain HTTP aren't followed.
+   */
+  public function testRejectsHttpRedirect(): void {
+    $this->postNotification($this->reportItem('settlement_detail_report_batch_12.csv'));
+    $this->container = [];
+    $handler = \GuzzleHttp\HandlerStack::create(new \GuzzleHttp\Handler\MockHandler([
+      new \GuzzleHttp\Psr7\Response(302, ['Location' => 'http://ca-test.adyen.com/settlement_detail_report_batch_12.csv']),
+      new \GuzzleHttp\Psr7\Response(200, [], $this->settlementReport()),
+    ]));
+    $handler->push(\GuzzleHttp\Middleware::history($this->container));
+    Report::setHttpHandler($handler);
+
+    $message = NULL;
+    try {
+      AdyenNotification::processPending(FALSE)->execute();
+    }
+    catch (\Exception $e) {
+      $message = $e->getMessage();
+    }
+
+    $this->assertStringContainsString('does not use one of the allowed redirect protocols', (string) $message);
+    $this->assertCount(1, $this->getRequestUrls());
+    $this->assertEquals('pending', $this->getNotifications()[0]['status_id:name']);
+  }
+
   private function createContribution(array $values): int {
     return Contribution::create(FALSE)
       ->setValues($values + [
@@ -340,12 +366,25 @@ class ReportTest extends AdyenTestCase {
     $this->assertEquals([self::REPORT_URL . 'settlement_detail_report_batch_9.csv', self::REPORT_URL . 'settlement_detail_report_batch_10.csv'], $this->getRequestUrls());
   }
 
+  public static function dataInvalidReportUrls(): array {
+    return [
+      'HTTP' => ['http://ca-test.adyen.com/reports/download/settlement_detail_report_batch_12.csv'],
+      'other host' => ['https://example.org/settlement_detail_report_batch_12.csv'],
+      'host ending in adyen.com' => ['https://notadyen.com/settlement_detail_report_batch_12.csv'],
+      'adyen.com as subdomain' => ['https://ca-test.adyen.com.example.org/settlement_detail_report_batch_12.csv'],
+      'adyen.com in credentials' => ['https://ca-test.adyen.com@example.org/settlement_detail_report_batch_12.csv'],
+    ];
+  }
+
   /**
-   * Reports are only downloaded over HTTPS.
+   * Reports are only downloaded over HTTPS from Adyen. The HMAC signature
+   * doesn't cover the URL, so changing it doesn't invalidate a notification.
+   *
+   * @dataProvider dataInvalidReportUrls
    */
-  public function testRequiresHttpsReportUrl(): void {
+  public function testRejectsInvalidReportUrl(string $url): void {
     $item = $this->reportItem('settlement_detail_report_batch_12.csv');
-    $item['reason'] = 'http://ca-test.adyen.com/reports/download/settlement_detail_report_batch_12.csv';
+    $item['reason'] = $url;
     $this->postNotification($item);
     $this->mockReportDownloads();
 
@@ -356,7 +395,7 @@ class ReportTest extends AdyenTestCase {
     catch (\Exception $e) {
       $message = $e->getMessage();
     }
-    $this->assertEquals('Report URL must be HTTPS', $message);
+    $this->assertEquals('Report URL must be an HTTPS URL on adyen.com', $message);
     $this->assertEquals('pending', $this->getNotifications()[0]['status_id:name']);
     $this->assertCount(0, $this->getRequestUrls());
   }
