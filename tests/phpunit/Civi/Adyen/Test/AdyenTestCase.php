@@ -34,6 +34,7 @@ abstract class AdyenTestCase extends \PHPUnit\Framework\TestCase implements Head
     return \Civi\Test::headless()
       ->install('mjwshared')
       ->installMe(__DIR__)
+      ->callback(fn() => \CRM_Core_BAO_ConfigSetting::enableComponent('CiviCampaign'), 'CiviCampaign')
       ->callback([self::class, 'createContributionInformationFields'], 'contribution_information')
       ->apply();
   }
