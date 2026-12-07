@@ -181,21 +181,26 @@ class WebhookEventHandler {
     $firstName = $name[0] ?? NULL;
     $lastName = $name[1] ?? NULL;
 
-    $contact = Contact::get(FALSE)
-      ->addWhere('contact_type:name', '=', 'Individual');
-    if (!empty($firstName)) {
-      $contact->addWhere('first_name', '=', $firstName);
-    }
-    if (!empty($lastName)) {
-      $contact->addWhere('last_name', '=', $lastName);
-    }
+    // Reuse a contact only if the shopper email matches.
     if (!empty($email)) {
-      $contact->addJoin('Email AS email', 'LEFT');
-      $contact->addWhere('email.email', '=', $email);
-    }
-    $contact = $contact->execute()->first();
-    if (!empty($contact)) {
-      return $contact['id'];
+      $contact = Contact::get(FALSE)
+        ->addSelect('id')
+        ->addWhere('contact_type:name', '=', 'Individual')
+        ->addJoin('Email AS email', 'INNER')
+        ->addWhere('email.email', '=', $email)
+        ->addOrderBy('id')
+        ->setLimit(1);
+      if (!empty($firstName)) {
+        $contact->addWhere('first_name', '=', $firstName);
+      }
+      if (!empty($lastName)) {
+        $contact->addWhere('last_name', '=', $lastName);
+      }
+      $contact = $contact->execute()->first();
+      if (!empty($contact)) {
+        $this->contactID = $contact['id'];
+        return;
+      }
     }
 
     $newContact = Contact::create(FALSE)
