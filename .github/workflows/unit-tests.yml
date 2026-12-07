@@ -10,11 +10,10 @@ jobs:
   tests:
     uses: greenpeace-cee/civi-ci/.github/workflows/tests.yml@main
     with:
-      civicrm: '["5.69"]'
-      php: '["7.4"]'
-      build-type: '["drupal-clean"]'
+      civicrm: '["6.21", "master"]'
+      php: '["8.5"]'
       dependencies: |
-        https://lab.civicrm.org/extensions/mjwshared.git 1.2.22
+        https://lab.civicrm.org/extensions/mjwshared.git 1.8.0
       install-script: |
         composer install --working-dir="$EXT_DIR/$EXTENSION" --no-dev
         cv en "$EXTENSION"
