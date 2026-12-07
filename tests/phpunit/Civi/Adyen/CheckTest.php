@@ -14,8 +14,7 @@ class CheckTest extends AdyenTestCase {
   public function testCheck(): void {
     $messages = [];
     adyen_civicrm_check($messages);
-    $names = array_map(fn($message) => $message->getName(), $messages);
-    $this->assertEquals(['checkExtensionFirewalladyen_recommended'], $names);
+    $this->assertEquals([], array_map(fn($message) => $message->getName(), $messages));
   }
 
 }
