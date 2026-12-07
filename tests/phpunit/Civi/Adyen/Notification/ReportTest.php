@@ -328,6 +328,34 @@ class ReportTest extends AdyenTestCase {
   }
 
   /**
+   * A line whose status change core doesn't allow stays pending and doesn't
+   * stop the other lines.
+   */
+  public function testRejectedStatusChange(): void {
+    $failed = $this->createContribution(['total_amount' => 10, 'invoice_id' => 'INV-FAILED', 'contribution_status_id:name' => 'Failed']);
+    $completed = $this->createContribution(['total_amount' => 20, 'invoice_id' => 'INV-OK', 'contribution_status_id:name' => 'Pending']);
+    $report = $this->settlementReport(
+      ['Merchant Reference' => 'INV-FAILED', 'Gross Credit (GC)' => '10.00', 'Commission (NC)' => '0.30'],
+      ['Merchant Reference' => 'INV-OK', 'Creation Date' => '2020-01-21 09:00:00', 'Gross Credit (GC)' => '20.00', 'Commission (NC)' => '0.40'],
+    );
+    $this->postNotification($this->reportItem('settlement_detail_report_batch_12.csv'));
+    $this->mockReportDownloads($report);
+
+    AdyenNotification::processPending(FALSE)->execute();
+
+    $this->assertEquals('pending', $this->getNotifications()[0]['status_id:name']);
+    $lines = (array) AdyenReportLine::get(FALSE)
+      ->addSelect('line_number', 'status_id:name')
+      ->addOrderBy('line_number')
+      ->execute();
+    $this->assertEquals(['pending', 'completed'], array_column($lines, 'status_id:name'));
+    $this->assertEquals('Failed', $this->getContribution($failed)['contribution_status_id:name']);
+    $this->assertEmpty($this->getContribution($failed)['fee_amount']);
+    $this->assertEquals('Completed', $this->getContribution($completed)['contribution_status_id:name']);
+    $this->assertEquals(0.4, $this->getContribution($completed)['fee_amount']);
+  }
+
+  /**
    * Fees are reported in the net (settlement) currency and stored in the
    * gross currency.
    */

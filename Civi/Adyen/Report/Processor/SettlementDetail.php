@@ -179,6 +179,20 @@ class SettlementDetail {
         );
     }
 
+    // Core rejects some status changes, e.g. from Failed to Completed. Leave
+    // the line pending for someone to look at the contribution.
+    if (isset($updateParams['contribution_status_id'])
+      && $updateParams['contribution_status_id'] != $contribution['contribution_status_id']
+      && !\CRM_Contribute_BAO_Contribution::isValidStatusTransition((int) $contribution['contribution_status_id'], (int) $updateParams['contribution_status_id'])) {
+      \Civi::log()->warning(
+        "[Adyen] Can't change the status of the contribution with merchant reference {$merchantReference} from "
+        . \CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $contribution['contribution_status_id'])
+        . ' to ' . \CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $updateParams['contribution_status_id'])
+        . " (report line {$this->reportLine['line_number']})"
+      );
+      return FALSE;
+    }
+
     if (array_key_exists('total_amount', $updateParams)
       && $updateParams['total_amount'] != $contribution['total_amount']) {
       \Civi::log()->warning(
