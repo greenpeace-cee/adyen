@@ -331,6 +331,7 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
     \Civi::log()->notice("[adyen] Creating Template contribution for ContributionRecur {$cr['id']}");
     return Contribution::create(FALSE)
       ->addValue('is_template', TRUE)
+      ->addValue('is_test', $cr['is_test'])
       ->addValue('contact_id', $cr['contact_id'])
       ->addValue('financial_type_id', $cr['financial_type_id'])
       ->addValue('payment_instrument_id', $cr['payment_instrument_id'])
