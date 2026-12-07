@@ -19,8 +19,6 @@ use Civi\Adyen\WebhookEventHandler;
  */
 class CRM_Core_Payment_AdyenIPN {
 
-  // use CRM_Core_Payment_MJWIPNTrait;
-
   /**
    * @var \CRM_Core_Payment_Adyen Payment processor
    */
@@ -36,25 +34,9 @@ class CRM_Core_Payment_AdyenIPN {
   }
 
   /**
-   * Set and initialise the paymentProcessor object
-   * @param int $paymentProcessorID
-   *
-   * @throws \Civi\Payment\Exception\PaymentProcessorException
-   */
-  public function setPaymentProcessor($paymentProcessorID) {
-    try {
-      $this->_paymentProcessor = \Civi\Payment\System::singleton()->getById($paymentProcessorID);
-    }
-    catch (Exception $e) {
-      throw new \RuntimeException('Failed to get payment processor: ' . $e->getMessage());
-    }
-  }
-
-  /**
    * Check incoming input for validity and extract the data.
    *
-   * Alters $this->events and sets
-   * $this->paymentProcessorObject unless already set.
+   * Sets $this->events.
    *
    * http request
    *   -> paymentClass::handlePaymentNotification()

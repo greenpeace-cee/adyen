@@ -18,18 +18,9 @@ use Civi\Payment\Exception\PaymentProcessorException;
 class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
 
   /**
-   * How many failures before we fail the ContributionRecur?
-   */
-  public const MAX_FAILURES = 3;
-
-  /**
    * @var \Adyen\Client
    */
   public $client;
-
-  /**
-   */
-  public $mocks = [];
 
   /**
    * Constructor
@@ -41,21 +32,10 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
   public function __construct($mode, $paymentProcessor) {
     $this->_paymentProcessor = $paymentProcessor;
 
-    if (defined('ADYEN_PHPUNIT_TEST') && isset($GLOBALS['mockAdyenClient'])) {
-      // When under test, prefer the mock.
-      $this->client = $GLOBALS['mockAdyenClient'];
-    }
-    else {
-      // Normally we create a new adyen client.
-      // You can configure only one of live/test so don't initialize AdyenClient if keys are blank
-      //
-      // @todo artfulrobot: So is the assumption that we don't have details
-      // (password) in place for both live and test? WHY can you only configure
-      // one of live/test?
-      if (!empty($this->getXApiKey())) {
-        $this->client = new \Adyen\Client();
-        $this->setAPIParams();
-      }
+    // You can configure only one of live/test so don't initialize AdyenClient if keys are blank
+    if (!empty($this->getXApiKey())) {
+      $this->client = new \Adyen\Client();
+      $this->setAPIParams();
     }
   }
 
@@ -77,10 +57,6 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
 
   public function getMerchantAccount() {
     return trim($this->_paymentProcessor['user_name'] ?? '');
-  }
-
-  public function getClientKey() {
-    return $this->getExtraConfig()['clientKey'] ?? '';
   }
 
   /**
@@ -145,7 +121,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
       Civi::log()->notice("[adyen] attemptPayment is about to submit a payment request against the payment token for ContributionRecur id {$contribution['contribution_recur_id']} (Contribution ID {$contribution['id']}) expired at {$recurAndToken['payment_token.expiry_date']}. This might still succeed due to Adyen’s 'Account updater' feature.");
     }
 
-    $service = $this->adyenFactory(\Adyen\Service\Checkout\PaymentsApi::class, $this->client);
+    $service = new \Adyen\Service\Checkout\PaymentsApi($this->client);
     $params = [
       'amount'        => [
         'currency' => $contribution['currency'],
@@ -166,8 +142,6 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
       'recurringProcessingModel' => 'Subscription',
       'merchantAccount'          => $this->getMerchantAccount(),
       'shopperReference'         => $recurAndToken['processor_id'],
-      // The following is not listed in the docs.
-      // 'clientKey'                => $this->getClientKey(),
     ];
 
     // A request that timed out may still have been processed. With the same
@@ -200,36 +174,13 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
     ]))->toArray();
   }
 
-
   /**
-   * Allow mocking services in tests.
-   */
-  public function adyenFactory($className, ...$constructorArgs) {
-    if (isset($this->mocks[$className])) {
-      $callable = $this->mocks[$className];
-      return $callable($constructorArgs);
-    }
-    else {
-      return new $className(...$constructorArgs);
-    }
-  }
-
-  /**
-   * This function checks to see if we have the right config values.
+   * The configuration isn't validated.
    *
-   * @todo artfulrobot: the code in this function will ALWAYS return NULL
-   *
-   * @return null|string
-   *   The error message if any.
+   * @return null
    */
   public function checkConfig() {
-    // $error = [];
-    // if (!empty($error)) {
-    //   return implode('<p>', $error);
-    // }
-    // else {
-    //   return NULL;
-    // }
+    return NULL;
   }
 
   /**
@@ -370,19 +321,6 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
 
 
 
-
-  /*
-   * Sets a mock adyen client object for this object and all future created
-   * instances. This should only be called by phpunit tests.
-   *
-   * Nb. cannot change other already-existing instances.
-   */
-  public function setMockAdyenClient($client) {
-    if (!defined('ADYEN_PHPUNIT_TEST')) {
-      throw new \RuntimeException("setMockAdyenClient was called while not in a ADYEN_PHPUNIT_TEST");
-    }
-    $GLOBALS['mockAdyenClient'] = $this->client = $client;
-  }
 
   /**
    * Payments can't be taken through CiviCRM forms. Without this, core would

@@ -248,8 +248,4 @@ class SettlementDetail {
     return round($fee / $exchange, 2);
   }
 
-  protected function isChargeback() {
-    return strtolower($this->reportLine['content']['Type']) == 'chargeback';
-  }
-
 }

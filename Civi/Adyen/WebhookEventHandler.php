@@ -32,28 +32,6 @@ class WebhookEventHandler {
    */
   protected $contactID = NULL;
 
-  // Properties of the event.
-
-  /**
-   * @var string The date/time the charge was made
-   */
-  protected $receive_date = NULL;
-
-  /**
-   * @var float The amount paid
-   */
-  protected $amount = 0.0;
-
-  /**
-   * @var float The fee charged
-   */
-  protected $fee = 0.0;
-
-  /**
-   * @var array The current contribution
-   */
-  protected $contribution = NULL;
-
   /**
    * Create a new handler.
    */
