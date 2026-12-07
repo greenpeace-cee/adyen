@@ -60,10 +60,9 @@ class GetAdyenPaymentMethodTest extends AdyenTestCase {
 
     $this->assertEquals($storedPaymentMethods ?? [], $result->getArrayCopy());
     $request = $adyen->requests[0];
-    unset($request['body']['applicationInfo']);
     $this->assertEquals([
       'method' => 'post',
-      'url' => 'https://checkout-test.adyen.com/checkout/v68/paymentMethods',
+      'url' => 'https://checkout-test.adyen.com/v71/paymentMethods',
       'body' => ['merchantAccount' => self::TEST_MERCHANT_ACCOUNT, 'shopperReference' => 'TEST_SHOPPER_REF'],
       'apiKey' => 'test_api_key',
     ], $request);

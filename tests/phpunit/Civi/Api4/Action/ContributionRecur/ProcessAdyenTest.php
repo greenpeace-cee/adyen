@@ -600,8 +600,8 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
 
   public static function dataPaymentRequest(): array {
     return [
-      'test mode' => [TRUE, 'https://checkout-test.adyen.com/checkout/v68/payments', 'test_api_key', self::TEST_MERCHANT_ACCOUNT],
-      'live mode' => [FALSE, 'https://1797a841fbb37ca7-AdyenDemo-checkout-live.adyenpayments.com/checkout/v68/payments', 'live_api_key', self::LIVE_MERCHANT_ACCOUNT],
+      'test mode' => [TRUE, 'https://checkout-test.adyen.com/v71/payments', 'test_api_key', self::TEST_MERCHANT_ACCOUNT],
+      'live mode' => [FALSE, 'https://1797a841fbb37ca7-AdyenDemo-checkout-live.adyenpayments.com/checkout/v71/payments', 'live_api_key', self::LIVE_MERCHANT_ACCOUNT],
     ];
   }
 
