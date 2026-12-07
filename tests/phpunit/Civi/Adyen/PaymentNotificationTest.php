@@ -71,6 +71,30 @@ class PaymentNotificationTest extends AdyenTestCase {
     }
   }
 
+  /**
+   * A configured key that isn't hex is skipped; the other keys still work.
+   */
+  public function testSkipsInvalidHmacKeys(): void {
+    $this->setProcessorConfig($this->testProcessor['id'], ['hmacKeys' => ['not a hex key', self::HMAC_KEY]]);
+
+    [$status, $output] = $this->postNotification($this->notificationBody($this->sign($this->authorisation())));
+
+    $this->assertEquals(200, $status, $output);
+    $this->assertCount(1, $this->getQueuedEvents());
+  }
+
+  /**
+   * HMAC keys that aren't a list reject the notification like a wrong key.
+   */
+  public function testRejectsHmacKeysThatAreNotAList(): void {
+    $this->setProcessorConfig($this->testProcessor['id'], ['hmacKeys' => self::HMAC_KEY]);
+
+    [$status, $output] = $this->postNotification($this->notificationBody($this->sign($this->authorisation())));
+
+    $this->assertEquals(500, $status);
+    $this->assertEquals(['error' => 'Invalid notification: HMAC verification failed'], json_decode($output, TRUE));
+  }
+
   public static function dataInvalidNotifications(): array {
     return [
       'no notification items' => ['no items', 'Invalid notification payload: notificationItems is empty'],

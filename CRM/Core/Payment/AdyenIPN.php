@@ -9,6 +9,7 @@
  +--------------------------------------------------------------------+
  */
 
+use Civi\Adyen\NotificationSignature;
 use Civi\Adyen\WebhookException;
 use Civi\Api4\PaymentprocessorWebhook;
 use Civi\Adyen\WebhookEventHandler;
@@ -89,20 +90,7 @@ class CRM_Core_Payment_AdyenIPN {
         throw new WebhookException('Invalid notification: no HMAC signature provided');
       }
 
-      // verify HMAC
-      $hmacValid = FALSE;
-      $sig = new \Adyen\Util\HmacSignature();
-      // iterate through all enabled HMAC keys and find one that verifies
-      // we need to support multiple HMAC keys to support rotation
-      foreach ($this->getPaymentProcessor()->getHMACKeys() as $hmacKey) {
-        $hmacValid = $sig->isValidNotificationHMAC($hmacKey, $item);
-        if ($hmacValid) {
-          // we found a valid signature, done
-          break;
-        }
-      }
-
-      if (!$hmacValid) {
+      if (!NotificationSignature::isValid($item, $this->getPaymentProcessor()->getHMACKeys())) {
         throw new WebhookException('Invalid notification: HMAC verification failed');
       }
 

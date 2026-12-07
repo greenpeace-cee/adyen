@@ -188,6 +188,20 @@ class ReportTest extends AdyenTestCase {
     }
   }
 
+  /**
+   * A configured key that isn't hex is skipped; the other keys still work.
+   */
+  public function testSkipsInvalidHmacKeys(): void {
+    \Civi::settings()->set('adyen_merchant_config', [
+      self::TEST_MERCHANT_ACCOUNT => ['hmacKeys' => ['not a hex key', self::HMAC_KEY]],
+    ]);
+
+    [$status] = $this->postNotification($this->reportItem('settlement_detail_report_batch_12.csv'));
+
+    $this->assertEquals(200, $status);
+    $this->assertCount(1, $this->getNotifications());
+  }
+
   public static function dataInvalidReportNotifications(): array {
     return [
       'tampered' => ['tampered', 'Invalid notification: HMAC verification failed'],

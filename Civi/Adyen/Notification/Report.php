@@ -3,6 +3,7 @@
 namespace Civi\Adyen\Notification;
 
 use Civi\Adyen\Configuration;
+use Civi\Adyen\NotificationSignature;
 use Civi\Adyen\Report\Parser;
 use Civi\Adyen\Report\Processor;
 use Civi\Api4\AdyenNotification;
@@ -50,21 +51,8 @@ class Report {
       $this->processingOrder = $batchNumber[1];
     }
 
-    // verify HMAC
-    $hmacValid = FALSE;
-    $sig = new \Adyen\Util\HmacSignature();
-    // iterate through all enabled HMAC keys and find one that verifies
-    // we need to support multiple HMAC keys to support rotation
-    foreach (Configuration::getMerchantConfiguration($this->merchantAccount, 'hmacKeys') as $hmacKey) {
-      $hmacValid = $sig->isValidNotificationHMAC($hmacKey, $this->notification);
-      if ($hmacValid) {
-        // we found a valid signature, done
-        break;
-      }
-    }
-
     // TODO: maybe add `&& !CRM_Utils_System::isDevelopment()`? YAGNI for now ...
-    if (!$hmacValid) {
+    if (!NotificationSignature::isValid($this->notification, Configuration::getMerchantConfiguration($this->merchantAccount, 'hmacKeys'))) {
       throw new \Exception('Invalid notification: HMAC verification failed');
     }
   }
