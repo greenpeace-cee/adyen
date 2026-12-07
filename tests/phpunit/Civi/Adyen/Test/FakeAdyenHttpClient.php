@@ -13,7 +13,8 @@ class FakeAdyenHttpClient implements \Adyen\HttpClient\ClientInterface {
 
   /**
    * @var array
-   *   Requests as ['method' => ..., 'url' => ..., 'body' => ..., 'apiKey' => ...]
+   *   Requests as ['method' => ..., 'url' => ..., 'body' => ..., 'apiKey' => ...], plus 'options' when the
+   *   library passed request options (e.g. an idempotency key)
    */
   public array $requests = [];
 
@@ -30,7 +31,7 @@ class FakeAdyenHttpClient implements \Adyen\HttpClient\ClientInterface {
   }
 
   public function requestJson(\Adyen\Service $service, $requestUrl, $params, $requestOptions = NULL) {
-    return $this->respond($service, 'post', $requestUrl, $params);
+    return $this->respond($service, 'post', $requestUrl, $params, $requestOptions);
   }
 
   public function requestPost(\Adyen\Service $service, $requestUrl, $params) {
@@ -38,16 +39,20 @@ class FakeAdyenHttpClient implements \Adyen\HttpClient\ClientInterface {
   }
 
   public function requestHttp(\Adyen\Service $service, $requestUrl, $params, $method, $requestOptions = NULL) {
-    return $this->respond($service, $method, $requestUrl, $params);
+    return $this->respond($service, $method, $requestUrl, $params, $requestOptions);
   }
 
-  private function respond(\Adyen\Service $service, string $method, string $url, $params) {
-    $this->requests[] = [
+  private function respond(\Adyen\Service $service, string $method, string $url, $params, ?array $options = NULL) {
+    $request = [
       'method' => $method,
       'url' => $url,
       'body' => $params,
       'apiKey' => $service->getClient()->getConfig()->getXApiKey(),
     ];
+    if ($options) {
+      $request['options'] = $options;
+    }
+    $this->requests[] = $request;
     if (!$this->responses) {
       throw new \RuntimeException("Unexpected Adyen request: $method $url");
     }

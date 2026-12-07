@@ -170,7 +170,10 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
       // 'clientKey'                => $this->getClientKey(),
     ];
 
-    $result = $service->payments(new \Adyen\Model\Checkout\PaymentRequest($params))->toArray();
+    // A request that timed out may still have been processed. With the same
+    // key, a retry gets the original result instead of charging again.
+    $requestOptions = ['idempotencyKey' => $contribution['invoice_id']];
+    $result = $service->payments(new \Adyen\Model\Checkout\PaymentRequest($params), $requestOptions)->toArray();
     if (in_array($result['resultCode'] ?? '', ['Received', 'Authorised'])) {
       // Looks good. The caller should store pspReference as a trxn id.
       $result['success'] = TRUE;

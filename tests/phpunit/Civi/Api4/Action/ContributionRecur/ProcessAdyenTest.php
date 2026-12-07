@@ -638,7 +638,42 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
         'shopperReference' => 'TEST_SHOPPER_REF',
       ],
       'apiKey' => $apiKey,
+      'options' => ['idempotencyKey' => "CiviCRM-cn{$cnID}-cr{$this->crID}"],
     ], $request);
+  }
+
+  /**
+   * After a timeout the outcome is unknown: the run stops and the
+   * contribution stays pending. The next run sends the same idempotency key,
+   * so Adyen returns the original result instead of charging again.
+   */
+  public function testRetryAfterTimeout(): void {
+    $adyen = $this->fakeAdyenApi()
+      ->addResponse(new \Adyen\ConnectionException('Could not connect to Adyen'))
+      ->addResponse(['resultCode' => 'Authorised', 'pspReference' => 'PSPREF']);
+
+    $exception = NULL;
+    try {
+      ContributionRecur::processAdyen(FALSE)->execute();
+    }
+    catch (\Adyen\ConnectionException $e) {
+      $exception = $e;
+    }
+    $this->assertNotNull($exception);
+    $pending = Contribution::get(FALSE)
+      ->addSelect('contribution_status_id:name', 'invoice_id')
+      ->addWhere('contribution_recur_id', '=', $this->crID)
+      ->addWhere('id', '!=', $this->cn1ID)
+      ->addWhere('is_test', '=', TRUE)
+      ->execute()->single();
+    $this->assertEquals('Pending', $pending['contribution_status_id:name']);
+
+    $result = ContributionRecur::processAdyen(FALSE)->execute();
+
+    $this->assertEquals([$pending['id'] => TRUE], $result['contributionsProcessed']);
+    $this->assertCount(2, $adyen->requests);
+    $this->assertEquals(['idempotencyKey' => $pending['invoice_id']], $adyen->requests[0]['options']);
+    $this->assertEquals($adyen->requests[0], $adyen->requests[1]);
   }
 
   public static function dataTemplateContribution(): array {
