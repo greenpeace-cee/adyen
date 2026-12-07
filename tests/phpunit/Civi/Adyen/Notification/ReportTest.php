@@ -268,7 +268,10 @@ class ReportTest extends AdyenTestCase {
     $result = civicrm_api3('AdyenNotification', 'process_pending', []);
 
     $this->assertEquals([self::REPORT_URL . 'settlement_detail_report_batch_12.csv'], $this->getRequestUrls());
-    $this->assertEquals(['Basic ' . base64_encode('report@Company.TestMerchantAccount:secret')], $this->getRequestHeaders()[0]['Authorization']);
+    $headers = $this->getRequestHeaders()[0];
+    $this->assertEquals(['Basic ' . base64_encode('report@Company.TestMerchantAccount:secret')], $headers['Authorization']);
+    $this->assertEquals(['text/csv'], $headers['Accept']);
+    $this->assertMatchesRegularExpression('#^CiviCRM/\S+ \(adyen/\S+\)$#', $headers['User-Agent'][0]);
     $this->assertCount(1, $result['values']);
     $this->assertEquals('pending', $this->getNotifications()[0]['status_id:name']);
     $lines = (array) AdyenReportLine::get(FALSE)

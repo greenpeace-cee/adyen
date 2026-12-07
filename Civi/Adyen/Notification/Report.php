@@ -184,11 +184,9 @@ class Report {
     $options = [
       'timeout'         => 60,
       'allow_redirects' => ['protocols' => ['https']],
-      'request.options' => [
-        'headers' => [
-          'Accept'     => 'text/csv',
-          'User-Agent' => self::getUserAgent(),
-        ],
+      'headers'         => [
+        'Accept'     => 'text/csv',
+        'User-Agent' => self::getUserAgent(),
       ],
     ];
     if (isset(\Civi::$statics[__CLASS__]['httpHandler'])) {
