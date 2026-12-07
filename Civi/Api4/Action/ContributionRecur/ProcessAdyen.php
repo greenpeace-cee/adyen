@@ -4,6 +4,7 @@ namespace Civi\Api4\Action\ContributionRecur;
 use Civi\Api4\ContributionRecur;
 use Civi\Api4\Contribution;
 use Civi\Api4\Generic\Result;
+use Civi\Api4\Payment;
 use Civi\Core\Event\GenericHookEvent;
 use CRM_Core_Exception;
 use CRM_Core_Lock;
@@ -142,6 +143,7 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
     // we need to explicitly set payment_instrument_id here, otherwise it will
     // be taken from the payment *processor* (ignoring the Recur/Template instrument)
     $repeattransactionParams['payment_instrument_id'] = $cr['payment_instrument_id'];
+    // API4 has no equivalent of repeattransaction.
     $cnPending = civicrm_api3('Contribution', 'repeattransaction', $repeattransactionParams);
 
     /** @var CRM_Core_Payment_Adyen $paymentProcessor */
@@ -225,20 +227,21 @@ class ProcessAdyen extends \Civi\Api4\Generic\AbstractAction
 
       // Q. how to record it complete?
       // A. add a Payment, with the PSP.
-      $paymentCreateParams = [
-        'contribution_id'                   => $contribution['id'],
-        'total_amount'                      => $contribution['total_amount'],
-        'trxn_id'                           => $result['pspReference'],
-        'trxn_date'                         => date('Y-m-d H:i:s'),
-        'is_send_contribution_notification' => FALSE, /* @todo? */
-        'card_type_id'                      => $this->getCardType($result),
-        'pan_truncation'                    => $this->getPanTruncation($result),
-        'payment_processor_id'              => $paymentProcessorID,
-        // we need to set this explicitly, otherwise core will overwrite with the
-        // payment processor payment instrument
-        'payment_instrument_id'             => $contribution['payment_instrument_id'],
-      ];
-      $result = civicrm_api3('Payment', 'create', $paymentCreateParams);
+      Payment::create(FALSE)
+        ->setNotificationForCompleteOrder(FALSE)
+        ->setValues([
+          'contribution_id'       => $contribution['id'],
+          'total_amount'          => $contribution['total_amount'],
+          'trxn_id'               => $result['pspReference'],
+          'trxn_date'             => date('Y-m-d H:i:s'),
+          'card_type_id'          => $this->getCardType($result),
+          'pan_truncation'        => $this->getPanTruncation($result),
+          'payment_processor_id'  => $paymentProcessorID,
+          // we need to set this explicitly, otherwise core will overwrite with the
+          // payment processor payment instrument
+          'payment_instrument_id' => $contribution['payment_instrument_id'],
+        ])
+        ->execute();
       $returnValue = TRUE;
       $crUpdates = [
         'failure_count'               => 0,

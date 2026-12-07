@@ -341,7 +341,7 @@ class WebhookEventHandler {
   public function createNewContributionFromAuthorizedPayment(): array {
 
     $amount = $this->getAmountFromEvent();
-    $date = $this->eventData['eventDate'] ?? date('Y-m-d H:i:s');
+    $date = date('Y-m-d H:i:s', strtotime($this->eventData['eventDate'] ?? 'now'));
     $orderCreateParams = [
       'receive_date' => $date,
       'total_amount' => $amount,
@@ -352,17 +352,20 @@ class WebhookEventHandler {
       'financial_type_id' => 'Donation',
       'payment_instrument_id' => 'Credit Card',
     ];
+    // API3, because API4 Order.create needs explicit line items. Without them,
+    // API3 uses the default contribution price set.
     $contribution = civicrm_api3('Order', 'create', $orderCreateParams);
 
     // Now add the payment
-    $paymentCreateParams = [
-      'contribution_id'                   => $contribution['id'],
-      'total_amount'                      => $amount,
-      'trxn_id'                           => $this->getPaymentTrxnIDFromEvent(),
-      'trxn_date'                         => $date,
-      'is_send_contribution_notification' => FALSE, /* @todo? */
-    ];
-    civicrm_api3('Payment', 'create', $paymentCreateParams);
+    \Civi\Api4\Payment::create(FALSE)
+      ->setNotificationForCompleteOrder(FALSE)
+      ->setValues([
+        'contribution_id' => $contribution['id'],
+        'total_amount'    => $amount,
+        'trxn_id'         => $this->getPaymentTrxnIDFromEvent(),
+        'trxn_date'       => $date,
+      ])
+      ->execute();
 
     // Reload the contribution.
     $contribution = Contribution::get(FALSE)

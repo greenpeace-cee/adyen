@@ -246,10 +246,11 @@ class Report {
    */
   public static function getUserAgent() {
     if (is_null(self::$userAgent)) {
-      $version = civicrm_api3('Extension', 'getvalue', [
-        'return' => 'version',
-        'key' => \CRM_Adyen_ExtensionUtil::LONG_NAME,
-      ]);
+      $version = \Civi\Api4\Extension::get(FALSE)
+        ->addSelect('version')
+        ->addWhere('key', '=', \CRM_Adyen_ExtensionUtil::LONG_NAME)
+        ->execute()
+        ->single()['version'];
       self::$userAgent = 'CiviCRM/' . \CRM_Utils_System::version() . ' (' . \CRM_Adyen_ExtensionUtil::LONG_NAME . '/' . $version . ')';
     }
     return self::$userAgent;
