@@ -69,6 +69,13 @@ class Report {
     }
   }
 
+  /**
+   * Sets the Guzzle handler used to download reports (for tests).
+   */
+  public static function setHttpHandler(?callable $handler): void {
+    \Civi::$statics[__CLASS__]['httpHandler'] = $handler;
+  }
+
   public function setId($id) {
     $this->id = $id;
   }
@@ -175,7 +182,7 @@ class Report {
       throw new \Exception('Report URL must be HTTPS');
     }
 
-    $client = new Client([
+    $options = [
       'timeout'         => 60,
       'request.options' => [
         'headers' => [
@@ -183,7 +190,11 @@ class Report {
           'User-Agent' => self::getUserAgent(),
         ],
       ],
-    ]);
+    ];
+    if (isset(\Civi::$statics[__CLASS__]['httpHandler'])) {
+      $options['handler'] = \Civi::$statics[__CLASS__]['httpHandler'];
+    }
+    $client = new Client($options);
     $res = $client->request('GET', $this->reportUrl, [
       'auth' => [
         Configuration::getMerchantConfiguration($this->merchantAccount, 'reportUserName'),
