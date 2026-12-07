@@ -279,7 +279,14 @@ class ReportTest extends AdyenTestCase {
     $this->postNotification($this->reportItem('settlement_detail_report_batch_12.csv'));
     $this->mockReportDownloads($report, $report);
 
-    $result = civicrm_api3('AdyenNotification', 'process_pending', []);
+    // The deprecated API3 alias still works.
+    set_error_handler(fn() => TRUE, E_USER_DEPRECATED);
+    try {
+      $result = civicrm_api3('AdyenNotification', 'process_pending', []);
+    }
+    finally {
+      restore_error_handler();
+    }
 
     $this->assertEquals([self::REPORT_URL . 'settlement_detail_report_batch_12.csv'], $this->getRequestUrls());
     $headers = $this->getRequestHeaders()[0];

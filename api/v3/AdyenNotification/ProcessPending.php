@@ -17,9 +17,11 @@ function _civicrm_api3_adyen_notification_process_pending_spec(&$spec) {
 /**
  * AdyenNotification.process_pending API
  *
- * Wrapper for the AdyenNotification.processPending v4 API. This only exists
- * because (as of Civi 5.19) it's not possible to trigger v4 API calls via
- * scheduled jobs or drush.
+ * Wrapper for the AdyenNotification.processPending v4 API.
+ *
+ * @deprecated
+ *   Use the API4 action AdyenNotification.processPending. The scheduled job
+ *   calls it directly.
  *
  * @param array $params
  *
@@ -31,5 +33,6 @@ function _civicrm_api3_adyen_notification_process_pending_spec(&$spec) {
  * @throws \CRM_Core_Exception
  */
 function civicrm_api3_adyen_notification_process_pending($params) {
+  CRM_Core_Error::deprecatedWarning('AdyenNotification.process_pending is deprecated, use the API4 action AdyenNotification.processPending');
   return civicrm_api3_create_success((array) AdyenNotification::processPending(FALSE)->execute(), $params, 'AdyenNotification', 'process_pending');
 }
