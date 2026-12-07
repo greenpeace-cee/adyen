@@ -50,7 +50,6 @@ class SettlementDetailTest extends AdyenTestCase {
     $this->assertEquals(2, $adyenReportLines->itemAt(2)['line_number']);
   }
 
-
   /**
    * Columns are matched by name: reports may have extra columns, in any
    * order. Only the known columns are stored.

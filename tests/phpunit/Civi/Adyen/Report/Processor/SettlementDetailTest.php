@@ -159,7 +159,8 @@ class SettlementDetailTest extends AdyenTestCase {
         'fee_amount' => 7.50,
         'contribution_information.refund_amount' => 50.00,
         'contribution_information.cancellation_costs' => 7.50,
-      ]],
+      ],
+      ],
       'SettledReversed' => ['SettledReversed', $debit, [
         'contribution_status_id:name' => 'Refunded',
         'cancel_reason' => NULL,
@@ -167,24 +168,29 @@ class SettlementDetailTest extends AdyenTestCase {
         'fee_amount' => 7.50,
         'contribution_information.refund_amount' => 50.00,
         'contribution_information.cancellation_costs' => 7.50,
-      ]],
+      ],
+      ],
       'RefundFailed' => ['RefundFailed', ['Commission (NC)' => '0.50'], [
         'contribution_status_id:name' => 'Completed',
         'cancel_date' => NULL,
         'fee_amount' => 0.50,
-      ]],
+      ],
+      ],
       'MerchantPayin' => ['MerchantPayin', ['Commission (NC)' => '0.50'], [
         'contribution_status_id:name' => 'Completed',
         'fee_amount' => 0.00,
-      ]],
+      ],
+      ],
       'SettledInstallment' => ['SettledInstallment', ['Commission (NC)' => '0.50'], [
         'contribution_status_id:name' => 'Completed',
         'fee_amount' => 0.00,
-      ]],
+      ],
+      ],
       'XASTransfer' => ['XASTransfer', ['Commission (NC)' => '0.50'], [
         'contribution_status_id:name' => 'Completed',
         'fee_amount' => 0.00,
-      ]],
+      ],
+      ],
     ];
   }
 

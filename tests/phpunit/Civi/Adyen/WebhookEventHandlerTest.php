@@ -234,14 +234,14 @@ class WebhookEventHandlerTest extends AdyenTestCase {
 
     // Create a dummy payment token.
     $paymentTokenID = \Civi\Api4\PaymentToken::create(FALSE)
-    ->setValues([
-      'contact_id' => $contactID,
-      'payment_processor_id' => $this->testProcessor['id'],
-      'expiry_date' => date('Ymd', strtotime('now + 1 year')),
-      'masked_account_number' => 'Visa: 4242',
-      'token' => '1234567890',
-    ])
-    ->execute()->first()['id'];
+      ->setValues([
+        'contact_id' => $contactID,
+        'payment_processor_id' => $this->testProcessor['id'],
+        'expiry_date' => date('Ymd', strtotime('now + 1 year')),
+        'masked_account_number' => 'Visa: 4242',
+        'token' => '1234567890',
+      ])
+      ->execute()->first()['id'];
 
     $crID = \Civi\Api4\ContributionRecur::create(FALSE)
       ->setValues([
@@ -263,13 +263,12 @@ class WebhookEventHandlerTest extends AdyenTestCase {
       ])
       ->execute()->single()['id'];
 
-
     // Create initial contribution.
     $cnID = civicrm_api3('Contribution', 'create', [
       'contribution_recur_id'  => $crID,
       'total_amount'           => 1.23,
       'currency'               => 'EUR',
-      'contribution_status_id' => 'Completed', // xxx deprecated?
+      'contribution_status_id' => 'Completed',
       'invoice_id'             => $eventData['merchantReference'],
       'trxn_id'                => $eventData['pspReference'],
       'is_test'                => TRUE,
@@ -277,7 +276,6 @@ class WebhookEventHandlerTest extends AdyenTestCase {
       'financial_type_id'      => 'Donation',
       'contact_id'             => $contactID,
     ])['id'] ?? NULL;
-
 
     // Call webhook
     $handler = new \Civi\Adyen\WebhookEventHandler($eventData);
@@ -290,8 +288,8 @@ class WebhookEventHandlerTest extends AdyenTestCase {
 
     // Load the payment token to check it has been updated.
     $token = \Civi\Api4\PaymentToken::get(FALSE)
-    ->addWhere('id', '=', $paymentTokenID)
-    ->execute()->single();
+      ->addWhere('id', '=', $paymentTokenID)
+      ->execute()->single();
     $this->assertEquals('Visa: 1142', $token['masked_account_number']);
     $this->assertEquals('2030-03-31 23:59:00', $token['expiry_date']);
 

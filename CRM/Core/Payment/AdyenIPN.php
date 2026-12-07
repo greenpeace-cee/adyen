@@ -106,7 +106,8 @@ class CRM_Core_Payment_AdyenIPN {
         $records[] = [
           'event_id'   => $event['eventDate'],
           'trigger'    => $event['eventCode'],
-          'identifier' => $event['pspReference'], // We don't strictly need this but it might be useful for troubleshooting
+          // We don't strictly need this but it might be useful for troubleshooting
+          'identifier' => $event['pspReference'],
           'data'       => json_encode($event),
         ];
       }
@@ -115,9 +116,9 @@ class CRM_Core_Payment_AdyenIPN {
         // because we filter out events we don't need, there may not be any
         // records to record.
         \Civi\Api4\PaymentprocessorWebhook::save(FALSE)
-        ->setRecords($records)
-        ->setDefaults(['payment_processor_id' => $this->getPaymentProcessor()->getID(), 'created_date' => 'now'])
-        ->execute();
+          ->setRecords($records)
+          ->setDefaults(['payment_processor_id' => $this->getPaymentProcessor()->getID(), 'created_date' => 'now'])
+          ->execute();
       }
 
       \Civi::log()->info("OK: " . count($records) . " webhook events queued for background processing.");
@@ -167,4 +168,5 @@ class CRM_Core_Payment_AdyenIPN {
 
     return $processingResult->status == 'success';
   }
+
 }

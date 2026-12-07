@@ -70,7 +70,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
    * @return array
    */
   public function getRetryPolicy(): array {
-    $policy =  $this->getExtraConfig()['retryPolicy'] ?? ['skip'];
+    $policy = $this->getExtraConfig()['retryPolicy'] ?? ['skip'];
     return $policy;
   }
 
@@ -105,10 +105,10 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
   public function attemptPayment(array $contribution): array {
     // Load the storedPaymentMethodId from the payment token for this recur.
     $recurAndToken = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('processor_id', 'payment_token.token', 'payment_token.expiry_date')
-    ->addJoin('PaymentToken AS payment_token', 'INNER', ['payment_token_id', '=', 'payment_token.id'])
-    ->addWhere('id', '=', (int) ($contribution['contribution_recur_id'] ?? 0))
-    ->execute()->first();
+      ->addSelect('processor_id', 'payment_token.token', 'payment_token.expiry_date')
+      ->addJoin('PaymentToken AS payment_token', 'INNER', ['payment_token_id', '=', 'payment_token.id'])
+      ->addWhere('id', '=', (int) ($contribution['contribution_recur_id'] ?? 0))
+      ->execute()->first();
 
     if (empty($recurAndToken['processor_id'])) {
       throw new \InvalidArgumentException("[adyen] Cannot process contribution with ID $contribution[id] because there was no processor_id (shopperReference) on the ContributionRecur (ID $contribution[contribution_recur_id]).");
@@ -311,7 +311,7 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
    * @param int $billingLocationID
    *
    * @return array
-   *    Array of metadata for address fields.
+   *   Array of metadata for address fields.
    */
   public function getBillingAddressFieldsMetadata($billingLocationID = NULL) {
     return [];
@@ -326,7 +326,6 @@ class CRM_Core_Payment_Adyen extends CRM_Core_Payment {
   public function doPayment(&$params, $component = 'contribute') {
     throw new PaymentProcessorException('Adyen payments can\'t be taken through CiviCRM forms.');
   }
-
 
   /**
    * Process incoming payment notification (IPN).

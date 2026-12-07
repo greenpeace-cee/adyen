@@ -50,8 +50,8 @@ class WebhookEventHandler {
 
     $return = (object) [
       'status' => 'success',
-      'message' =>  '',
-      'exception' => NULL
+      'message' => '',
+      'exception' => NULL,
     ];
     try {
       switch ($this->eventData['eventCode']) {
@@ -128,7 +128,7 @@ class WebhookEventHandler {
   private function extractName(string $name): array {
     $name = trim($name);
     $last_name = (strpos($name, ' ') === FALSE) ? NULL : preg_replace('#.*\s([\w-]*)$#', '$1', $name);
-    $first_name = trim(preg_replace('#' . preg_quote($last_name ?? '','#') . '#', '', $name));
+    $first_name = trim(preg_replace('#' . preg_quote($last_name ?? '', '#') . '#', '', $name));
     if (empty($first_name)) {
       $first_name = NULL;
     }
@@ -239,7 +239,7 @@ class WebhookEventHandler {
     $message .= " {$contribution['id']}, invoice_id {$contribution['invoice_id']}, trxn_id {$contribution['trxn_id']}.";
 
     // Now we know that we have the contact and the contribution, see if we need to update the payment method details.
-    if ( !empty($contribution['contribution_recur_id'])
+    if (!empty($contribution['contribution_recur_id'])
       && !empty($this->eventData['additionalData']['cardSummary'])
       && !empty($this->eventData['additionalData']['expiryDate'])
       && !empty($this->eventData['additionalData']['paymentMethod'])
@@ -247,9 +247,9 @@ class WebhookEventHandler {
       ) {
       // This belongs to a recur, and we have card details.
       $result = \Civi\Api4\ContributionRecur::get(FALSE)
-      ->addSelect('payment_token_id.id', 'payment_token_id.expiry_date', 'payment_token_id.masked_account_number')
-      ->addWhere('id', '=', $contribution['contribution_recur_id'])
-      ->execute()->first();
+        ->addSelect('payment_token_id.id', 'payment_token_id.expiry_date', 'payment_token_id.masked_account_number')
+        ->addWhere('id', '=', $contribution['contribution_recur_id'])
+        ->execute()->first();
       if (!empty($result['payment_token_id.id'])) {
         // We have the payment token for this recur.
         $updates = [];
@@ -268,9 +268,9 @@ class WebhookEventHandler {
         }
         if ($updates) {
           \Civi\Api4\PaymentToken::update(FALSE)
-          ->addWhere('id', '=', $result['payment_token_id.id'])
-          ->setValues($updates)
-          ->execute();
+            ->addWhere('id', '=', $result['payment_token_id.id'])
+            ->setValues($updates)
+            ->execute();
           $message .= " Updated payment token details " . json_encode($updates) . " from original: " . json_encode($result);
         }
       }
@@ -338,7 +338,7 @@ class WebhookEventHandler {
 
     // Reload the contribution.
     $contribution = Contribution::get(FALSE)
-    ->addSelect('id', 'contact_id', 'contribution_recur_id', 'invoice_id', 'trxn_id', 'receive_date')
+      ->addSelect('id', 'contact_id', 'contribution_recur_id', 'invoice_id', 'trxn_id', 'receive_date')
       ->addWhere('id', '=', $contribution['id'])
       ->addWhere('is_test', 'IN', [0, 1])
       ->execute()
@@ -346,5 +346,5 @@ class WebhookEventHandler {
 
     return $contribution;
   }
-}
 
+}

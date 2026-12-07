@@ -61,14 +61,14 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
 
     // Create a dummy payment token.
     $this->paymentTokenID = \Civi\Api4\PaymentToken::create(FALSE)
-    ->setValues([
-      'contact_id' => $this->contactID,
-      'payment_processor_id' => $this->testProcessor['id'],
-      'expiry_date' => date('Ymd', strtotime('now + 1 year')),
-      'masked_account_number' => 'visa ... 4242',
-      'token' => '1234567890',
-    ])
-    ->execute()->first()['id'];
+      ->setValues([
+        'contact_id' => $this->contactID,
+        'payment_processor_id' => $this->testProcessor['id'],
+        'expiry_date' => date('Ymd', strtotime('now + 1 year')),
+        'masked_account_number' => 'visa ... 4242',
+        'token' => '1234567890',
+      ])
+      ->execute()->first()['id'];
 
     // The contribution we assume is Completed a month ago, and the
     // CR is now due today.
@@ -94,7 +94,6 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
         'payment_token_id'             => $this->paymentTokenID,
       ])
       ->execute()->single()['id'];
-
 
     // Create initial contribution.
     $this->cn1ID = civicrm_api3('Contribution', 'create', [
@@ -234,21 +233,21 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
     return [
       'A due, In progress CR, should result in a contribution today.' => [
         $today, 'In Progress', ['receive_date' => $today],
-        date('Y-m-d 00:00:00', strtotime('today + 1 month'))
+        date('Y-m-d 00:00:00', strtotime('today + 1 month')),
       ],
       'Overridden next_sched_contribution_date calculation' => [
         $today, 'In Progress', ['receive_date' => $today],
-        '='. date('Y-m-d 00:00:00', strtotime('today + 6 weeks'))
+        '=' . date('Y-m-d 00:00:00', strtotime('today + 6 weeks')),
       ],
       'An In progress CR due tomorrow, should not result in a new contribution.' => [
-        'tomorrow', 'In Progress', []
+        'tomorrow', 'In Progress', [],
       ],
       'An Overdue CR due yesterday, should result in a contribution yesterday' => [
         $yesterday, 'In Progress', ['receive_date' => $yesterday],
-        date('Y-m-d 00:00:00', strtotime('yesterday + 1 month'))
+        date('Y-m-d 00:00:00', strtotime('yesterday + 1 month')),
       ],
       'An Cancelled CR should not result in a new contribution' => [
-        $today, 'Cancelled', []
+        $today, 'Cancelled', [],
       ],
       'An In progress CR with two payments overdue should result in a contribution for a month ago, and the next payment should be a month hence.' => [
         // artfulrobot says: The thought here is that (a) this should not occur anyway, and (b) that
@@ -258,7 +257,7 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
         // to make 2 charges; or one for double the amount etc.
         $lastMonth, 'In Progress', ['receive_date' => $lastMonth],
         date('Y-m-d 00:00:00', strtotime("$lastMonth + 2 months")),
-        'no_op_warning'
+        'no_op_warning',
       ],
     ];
 
@@ -273,7 +272,7 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
       'additionalData' => [
         'paymentMethod' => 'visa',
         'cardSummary' => '1234',
-      ]
+      ],
     ]);
 
     // Call SUT
@@ -283,28 +282,28 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
     $this->assertArrayHasKey('newPending', $result);
     $this->assertArrayHasKey($this->crID, $result['newPending'], "Expect that there is a new contribution created for the CR but none was.");
     $contrib = Contribution::get(FALSE)
-    ->addJoin('EntityFinancialTrxn AS entity_financial_trxn', 'LEFT', ['entity_financial_trxn.entity_table', '=', "'civicrm_contribution'"], ['entity_financial_trxn.entity_id', '=', 'id'])
-    ->addJoin('FinancialTrxn AS financial_trxn', 'LEFT', ['financial_trxn.id', '=', 'entity_financial_trxn.financial_trxn_id'])
-    ->addWhere('id', '=', $result['newPending'][$this->crID])
-    ->addWhere('is_test', 'IN', [0, 1])
-    ->addSelect('receive_date', 'contribution_status_id:name', 'total_amount', 'trxn_id', 'contribution_recur_id', 'invoice_id', 'invoice_number', 'financial_trxn.pan_truncation', 'financial_trxn.card_type_id:name')
-    ->execute()->single();
+      ->addJoin('EntityFinancialTrxn AS entity_financial_trxn', 'LEFT', ['entity_financial_trxn.entity_table', '=', "'civicrm_contribution'"], ['entity_financial_trxn.entity_id', '=', 'id'])
+      ->addJoin('FinancialTrxn AS financial_trxn', 'LEFT', ['financial_trxn.id', '=', 'entity_financial_trxn.financial_trxn_id'])
+      ->addWhere('id', '=', $result['newPending'][$this->crID])
+      ->addWhere('is_test', 'IN', [0, 1])
+      ->addSelect('receive_date', 'contribution_status_id:name', 'total_amount', 'trxn_id', 'contribution_recur_id', 'invoice_id', 'invoice_number', 'financial_trxn.pan_truncation', 'financial_trxn.card_type_id:name')
+      ->execute()->single();
     $this->assertEquals($this->crID, $contrib['contribution_recur_id']);
     $this->assertEquals('Completed', $contrib['contribution_status_id:name']);
     $this->assertEquals(date('Y-m-d 00:00:00'), $contrib['receive_date']);
     $this->assertEquals(1.23, $contrib['total_amount']);
     // Our Invoice ID is Adyen's merchantReference
     $this->assertEquals("CiviCRM-cn{$contrib['id']}-cr{$this->crID}", $contrib['invoice_id']);
-    // Adyen's pspReference is saved as our trxn_id
-    $this->assertEquals('DummyPspRef1', $contrib['trxn_id']); // from the payment
+    // Adyen's pspReference from the payment is saved as our trxn_id
+    $this->assertEquals('DummyPspRef1', $contrib['trxn_id']);
     $this->assertEquals('1234', $contrib['financial_trxn.pan_truncation']);
     $this->assertEquals('Visa', $contrib['financial_trxn.card_type_id:name']);
 
     // Check that the recur was updated correctly.
     $recur = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
-    ->addWhere('id', '=', $this->crID)
-    ->execute()->single();
+      ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
     $this->assertEquals([
       'id' => $this->crID,
       'contribution_status_id:name' => 'In Progress',
@@ -328,7 +327,7 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
     $this->mockAdyenCheckoutPayments([
       'resultCode' => 'Refused',
       'pspReference' => NULL,
-      'refusalReasonCode' => 2
+      'refusalReasonCode' => 2,
     ]);
 
     // Call SUT
@@ -339,9 +338,9 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
 
     // Check that the recur was updated correctly.
     $recur = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
-    ->addWhere('id', '=', $this->crID)
-    ->execute()->single();
+      ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
     $this->assertEquals([
       'id' => $this->crID,
       'contribution_status_id:name' => 'Failing',
@@ -365,10 +364,10 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
 
     // Adjust the fixture to show one failure, retry due.
     $recur = \Civi\Api4\ContributionRecur::update(FALSE)
-    ->addValue('failure_retry_date', date('Y-m-d 00:00:00'))
-    ->addValue('failure_count', 1)
-    ->addWhere('id', '=', $this->crID)
-    ->execute();
+      ->addValue('failure_retry_date', date('Y-m-d 00:00:00'))
+      ->addValue('failure_count', 1)
+      ->addWhere('id', '=', $this->crID)
+      ->execute();
 
     $this->mockAdyenCheckoutPayments(['resultCode' => 'Refused', 'pspReference' => NULL]);
 
@@ -380,9 +379,9 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
 
     // Check that the recur was updated correctly.
     $recur = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
-    ->addWhere('id', '=', $this->crID)
-    ->execute()->single();
+      ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
     $this->assertEquals([
       'id' => $this->crID,
       'contribution_status_id:name' => 'Failing',
@@ -405,10 +404,10 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
 
     // Adjust the fixture to show two failures, retry due.
     $recur = \Civi\Api4\ContributionRecur::update(FALSE)
-    ->addValue('failure_retry_date', date('Y-m-d 00:00:00'))
-    ->addValue('failure_count', 2)
-    ->addWhere('id', '=', $this->crID)
-    ->execute();
+      ->addValue('failure_retry_date', date('Y-m-d 00:00:00'))
+      ->addValue('failure_count', 2)
+      ->addWhere('id', '=', $this->crID)
+      ->execute();
 
     $this->mockAdyenCheckoutPayments(['resultCode' => 'Refused', 'pspReference' => NULL]);
 
@@ -420,9 +419,9 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
 
     // Check that the recur was updated correctly.
     $recur = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
-    ->addWhere('id', '=', $this->crID)
-    ->execute()->single();
+      ->addSelect('contribution_status_id:name', 'amount', 'failure_retry_date', 'failure_count', 'cancel_date')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
     $this->assertEquals([
       'id' => $this->crID,
       'contribution_status_id:name' => 'In Progress',
@@ -455,9 +454,9 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
 
     // Check that the recur was updated correctly.
     $recur = \Civi\Api4\ContributionRecur::get(FALSE)
-    ->addSelect('contribution_status_id:name', 'failure_retry_date', 'failure_count', 'cancel_date')
-    ->addWhere('id', '=', $this->crID)
-    ->execute()->single();
+      ->addSelect('contribution_status_id:name', 'failure_retry_date', 'failure_count', 'cancel_date')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
     $this->assertLessThanOrEqual(2, time() - strtotime($recur['cancel_date']), "Cancel date should have been set to now (allowing 2s)");
     unset($recur['cancel_date']);
 
@@ -882,10 +881,10 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
     $this->assertArrayHasKey('newPending', $result);
     $this->assertArrayHasKey($this->crID, $result['newPending'], "Expect that there is a new contribution created for the CR but none was.");
     $contrib = Contribution::get(FALSE)
-    ->addWhere('id', '=', $result['newPending'][$this->crID])
-    ->addWhere('is_test', 'IN', [0, 1])
-    ->addSelect('receive_date', 'contribution_status_id:name', 'total_amount', 'trxn_id', 'contribution_recur_id', 'invoice_id', 'invoice_number', 'cancel_reason', 'cancel_date')
-    ->execute()->single();
+      ->addWhere('id', '=', $result['newPending'][$this->crID])
+      ->addWhere('is_test', 'IN', [0, 1])
+      ->addSelect('receive_date', 'contribution_status_id:name', 'total_amount', 'trxn_id', 'contribution_recur_id', 'invoice_id', 'invoice_number', 'cancel_reason', 'cancel_date')
+      ->execute()->single();
     $this->assertEquals($this->crID, $contrib['contribution_recur_id']);
     $this->assertEquals('Failed', $contrib['contribution_status_id:name']);
     $this->assertEquals(date('Y-m-d 00:00:00'), $contrib['receive_date']);

@@ -4,8 +4,7 @@ namespace Civi\Api4\Action\PaymentToken;
 use Civi\Api4\Generic\Result;
 use CRM_Core_Payment_Adyen;
 
-class GetAdyenPaymentMethod extends \Civi\Api4\Generic\AbstractAction
-{
+class GetAdyenPaymentMethod extends \Civi\Api4\Generic\AbstractAction {
 
   /**
    * Adyen Payment Processor
