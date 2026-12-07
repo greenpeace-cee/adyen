@@ -23,7 +23,7 @@ class GetAdyenPaymentMethod extends \Civi\Api4\Generic\AbstractAction
    * @var int
    * @fkEntity PaymentProcessor
    */
-  protected int $paymentProcessorId;
+  protected $paymentProcessorId;
 
   /**
    * Adyen shopper reference
@@ -31,7 +31,7 @@ class GetAdyenPaymentMethod extends \Civi\Api4\Generic\AbstractAction
    * @required
    * @var string
    */
-  protected string $shopperReference;
+  protected $shopperReference;
 
   /**
    * Do stuff
