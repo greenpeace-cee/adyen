@@ -74,7 +74,7 @@ pending and are processed again on the next run.
      }
    }
    ```
-3. Add a scheduled job for `AdyenNotification.process_pending`.
+3. Enable the scheduled job "Adyen: Process Settlement Detail Reports", which the extension adds.
 
 ## Entities
 
