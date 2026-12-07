@@ -149,6 +149,66 @@ class SettlementDetailTest extends AdyenTestCase {
     ]);
   }
 
+  public static function dataJournalTypes(): array {
+    $debit = ['Gross Debit (GC)' => '50.00', 'Gross Credit (GC)' => '', 'Commission (NC)' => '7.50'];
+    return [
+      'SecondChargeback' => ['SecondChargeback', $debit, [
+        'contribution_status_id:name' => 'Cancelled',
+        'cancel_reason' => 'CC96',
+        'cancel_date' => '2020-02-24 00:00:00',
+        'fee_amount' => 7.50,
+        'contribution_information.refund_amount' => 50.00,
+        'contribution_information.cancellation_costs' => 7.50,
+      ]],
+      'SettledReversed' => ['SettledReversed', $debit, [
+        'contribution_status_id:name' => 'Refunded',
+        'cancel_reason' => NULL,
+        'cancel_date' => '2020-02-24 00:00:00',
+        'fee_amount' => 7.50,
+        'contribution_information.refund_amount' => 50.00,
+        'contribution_information.cancellation_costs' => 7.50,
+      ]],
+      'RefundFailed' => ['RefundFailed', ['Commission (NC)' => '0.50'], [
+        'contribution_status_id:name' => 'Completed',
+        'cancel_date' => NULL,
+        'fee_amount' => 0.50,
+      ]],
+      'MerchantPayin' => ['MerchantPayin', ['Commission (NC)' => '0.50'], [
+        'contribution_status_id:name' => 'Completed',
+        'fee_amount' => 0.00,
+      ]],
+      'SettledInstallment' => ['SettledInstallment', ['Commission (NC)' => '0.50'], [
+        'contribution_status_id:name' => 'Completed',
+        'fee_amount' => 0.00,
+      ]],
+      'XASTransfer' => ['XASTransfer', ['Commission (NC)' => '0.50'], [
+        'contribution_status_id:name' => 'Completed',
+        'fee_amount' => 0.00,
+      ]],
+    ];
+  }
+
+  /**
+   * Journal types other than settlements, chargebacks and refunds.
+   *
+   * @dataProvider dataJournalTypes
+   */
+  public function testJournalTypes(string $type, array $content, array $expected): void {
+    $contribution = Contribution::create(FALSE)
+      ->addValue('contact_id', $this->contact['id'])
+      ->addValue('financial_type_id:name', 'Donation')
+      ->addValue('total_amount', 50)
+      ->addValue('contribution_status_id:name', 'Completed')
+      ->addValue('trxn_id', 'TEST-REF-123')
+      ->execute()
+      ->first();
+
+    $processor = new SettlementDetail($this->createReportLine(1, ['Type' => $type] + $content), $this->report);
+
+    $this->assertTrue($processor->process());
+    $this->assertContributionDetailsMatch($contribution['id'], $expected);
+  }
+
   private function assertContributionDetailsMatch(int $contributionId, array $expected) {
     $contribution = Contribution::get()
       ->setSelect(array_keys($expected))

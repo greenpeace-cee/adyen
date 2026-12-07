@@ -32,6 +32,12 @@ class SettlementDetail {
     'paidout',
     'paidoutreversed',
     'reserveadjustment',
+    'refundedinstallment',
+    'settledinstallment',
+    'suspendinstallment',
+    'merchantpayin',
+    'merchantpayinreversed',
+    'xastransfer',
   ];
 
   /**
@@ -125,6 +131,7 @@ class SettlementDetail {
         break;
 
       case 'chargeback':
+      case 'secondchargeback':
         // TODO: GP specific
         $updateParams['contribution_status_id'] = \CRM_Core_PseudoConstant::getKey(
           'CRM_Contribute_BAO_Contribution',
@@ -135,6 +142,7 @@ class SettlementDetail {
         $updateParams['cancel_reason'] = 'CC96';
         // No break
       case 'refunded':
+      case 'settledreversed':
         if (empty($updateParams['contribution_status_id'])) {
           $updateParams['contribution_status_id'] = \CRM_Core_PseudoConstant::getKey(
             'CRM_Contribute_BAO_Contribution',
@@ -164,6 +172,11 @@ class SettlementDetail {
           );
         }
         break;
+
+      default:
+        \Civi::log()->warning(
+          "[Adyen] Unhandled type {$this->reportLine['content']['Type']} for merchant reference {$merchantReference}, only the fee was recorded"
+        );
     }
 
     if (array_key_exists('total_amount', $updateParams)
