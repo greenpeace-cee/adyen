@@ -101,13 +101,13 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
       'contribution_recur_id'  => $this->crID,
       'total_amount'           => 1.23,
       'currency'               => 'EUR',
-      'contribution_status_id' => 'Completed', // xxx deprecated?
+      'contribution_status_id' => 'Completed',
       'trxn_id'                => 'CiviCRM-test-20220809023627',
       'is_test'                => TRUE,
       'receive_date'           => $dateOfFirstContribution,
       'financial_type_id'      => 1,
       'contact_id'             => $this->contactID,
-    ])['id'] ?? NULL;
+    ])['id'];
 
   }
 
@@ -204,7 +204,7 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
     $next_sched_contribution_date = ContributionRecur::get(FALSE)
       ->addWhere('id', '=', $this->crID)
       ->addSelect('next_sched_contribution_date')
-      ->execute()->single()['next_sched_contribution_date'] ?? NULL;
+      ->execute()->single()['next_sched_contribution_date'];
     $this->assertEquals(substr($expectedNextSchedContributionDate, 0, 10), substr($next_sched_contribution_date, 0, 10), "Next scheduled date was not as expected.");
   }
 
@@ -219,7 +219,7 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
     }
   }
 
-  public function dataForGeneratePendingContributions() {
+  public static function dataForGeneratePendingContributions(): array {
     $today = date('Y-m-d 00:00:00');
     $yesterday = date('Y-m-d 00:00:00', strtotime('yesterday'));
 
@@ -233,10 +233,6 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
     // string $repeat = 'nothing'): void {
     return [
       'A due, In progress CR, should result in a contribution today.' => [
-        $today, 'In Progress', ['receive_date' => $today],
-        date('Y-m-d 00:00:00', strtotime('today + 1 month'))
-      ],
-      'Default next_sched_contribution_date calculation' => [
         $today, 'In Progress', ['receive_date' => $today],
         date('Y-m-d 00:00:00', strtotime('today + 1 month'))
       ],
@@ -478,26 +474,13 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
   }
 
   /**
-   * "PaymentDetail not found" (803) is a failed contribution for PayPal and
-   * a hard failure for anything else.
-   *
-   * @dataProvider dataForPaymentDetailNotFound
+   * "PaymentDetail not found" (803) for PayPal means the donor revoked the
+   * token: the contribution fails like a refused payment.
    */
-  public function testPaymentDetailNotFound(string $paymentInstrument, string $errorCode, bool $expectFailedContribution): void {
-    \Civi\Api4\OptionValue::create(FALSE)
-      ->addValue('option_group_id:name', 'payment_instrument')
-      ->addValue('name', 'PayPal')
-      ->addValue('label', 'PayPal')
-      ->execute();
-    ContributionRecur::update(FALSE)
-      ->addValue('payment_instrument_id:name', $paymentInstrument)
-      ->addWhere('id', '=', $this->crID)
-      ->execute();
-    $this->mockAdyenCheckoutPayments(new \Adyen\AdyenException('PaymentDetail not found', 422, NULL, 422, 'validation', NULL, $errorCode));
+  public function testPayPalPaymentDetailNotFound(): void {
+    $this->setPaymentInstrument('PayPal');
+    $this->mockAdyenCheckoutPayments($this->adyenException('803'));
 
-    if (!$expectFailedContribution) {
-      $this->expectException(\Adyen\AdyenException::class);
-    }
     $result = ContributionRecur::processAdyen(FALSE)->execute()->getArrayCopy();
 
     $this->assertFailedContribution($result, 'AD50');
@@ -509,12 +492,62 @@ class ProcessAdyenTest extends AdyenTestCase implements HookInterface {
     $this->assertEquals(1, $recur['failure_count']);
   }
 
-  public function dataForPaymentDetailNotFound(): array {
+  public static function dataAdyenErrors(): array {
     return [
-      'PayPal token revoked' => ['PayPal', '803', TRUE],
-      'Credit Card token not found' => ['Credit Card', '803', FALSE],
-      'Other PayPal API error' => ['PayPal', '905', FALSE],
+      'Credit Card token not found' => ['Credit Card', '803'],
+      'Other PayPal API error' => ['PayPal', '905'],
     ];
+  }
+
+  /**
+   * Other API errors stop the run and leave the contribution pending.
+   *
+   * @dataProvider dataAdyenErrors
+   */
+  public function testAdyenErrors(string $paymentInstrument, string $errorCode): void {
+    $this->setPaymentInstrument($paymentInstrument);
+    $this->mockAdyenCheckoutPayments($this->adyenException($errorCode));
+
+    $exception = NULL;
+    try {
+      ContributionRecur::processAdyen(FALSE)->execute();
+    }
+    catch (\Adyen\AdyenException $e) {
+      $exception = $e;
+    }
+
+    $this->assertNotNull($exception);
+    $contribution = Contribution::get(FALSE)
+      ->addSelect('contribution_status_id:name')
+      ->addWhere('contribution_recur_id', '=', $this->crID)
+      ->addWhere('id', '!=', $this->cn1ID)
+      ->addWhere('is_test', '=', TRUE)
+      ->execute()->single();
+    $this->assertEquals('Pending', $contribution['contribution_status_id:name']);
+    $recur = ContributionRecur::get(FALSE)
+      ->addSelect('contribution_status_id:name', 'failure_count')
+      ->addWhere('id', '=', $this->crID)
+      ->execute()->single();
+    $this->assertEquals(['In Progress', 0], [$recur['contribution_status_id:name'], $recur['failure_count']]);
+  }
+
+  /**
+   * Sets the recur's payment instrument, after adding PayPal as an instrument.
+   */
+  private function setPaymentInstrument(string $name): void {
+    \Civi\Api4\OptionValue::create(FALSE)
+      ->addValue('option_group_id:name', 'payment_instrument')
+      ->addValue('name', 'PayPal')
+      ->addValue('label', 'PayPal')
+      ->execute();
+    ContributionRecur::update(FALSE)
+      ->addValue('payment_instrument_id:name', $name)
+      ->addWhere('id', '=', $this->crID)
+      ->execute();
+  }
+
+  private function adyenException(string $errorCode): \Adyen\AdyenException {
+    return new \Adyen\AdyenException('PaymentDetail not found', 422, NULL, 422, 'validation', NULL, $errorCode);
   }
 
   /**
