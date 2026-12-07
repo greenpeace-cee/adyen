@@ -106,7 +106,7 @@ class SettlementDetailTest extends AdyenTestCase {
     );
     $this->assertTrue($reportProcessor->process());
     $this->assertContributionDetailsMatch($contribution['id'], [
-      'contribution_status_id' => 1,
+      'contribution_status_id:name' => 'Completed',
       'total_amount' => 50.00,
       'net_amount' => 49.00,
       'fee_amount' => 1.00,
@@ -125,7 +125,7 @@ class SettlementDetailTest extends AdyenTestCase {
     );
     $this->assertTrue($reportProcessor->process());
     $this->assertContributionDetailsMatch($contribution['id'], [
-      'contribution_status_id' => 3,
+      'contribution_status_id:name' => 'Cancelled',
       'cancel_date' => '2020-02-24 00:00:00',
       'total_amount' => 50.00,
       'net_amount' => 41.50,
@@ -142,7 +142,7 @@ class SettlementDetailTest extends AdyenTestCase {
     );
     $this->assertTrue($reportProcessor->process());
     $this->assertContributionDetailsMatch($contribution['id'], [
-      'contribution_status_id' => 1,
+      'contribution_status_id:name' => 'Completed',
       'total_amount' => 50.00,
       'net_amount' => 40.50,
       'fee_amount' => 9.50,
