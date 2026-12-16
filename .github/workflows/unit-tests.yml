@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   tests:
-    uses: greenpeace-cee/civi-ci/.github/workflows/tests.yml@main
+    uses: greenpeace-cee/civi-ci/.github/workflows/tests.yml@harden-workflows
     with:
       civicrm: '["6.21", "master"]'
       php: '["8.5"]'
